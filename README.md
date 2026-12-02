@@ -12,7 +12,7 @@ In the app's directory:
 nsh add nsh-background
 ```
 
-Needs NSH 0.7.1 or later.
+Needs NSH 0.8.0 or later.
 
 TSX imports `nsh-background`.
 
@@ -20,7 +20,7 @@ TSX imports `nsh-background`.
 
 The crate and the package exist. `crates/nsh-background` holds the Rust core; `packages/nsh-background` holds the TypeScript API. Together they expose the parity set in [docs/parity.md](docs/parity.md): the background_fetch API (`configure`, `start`, `stop`, `status`, `scheduleTask`, `finish`) and workmanager's registration API, on one in-process engine.
 
-`.github/workflows/ci.yml` runs four jobs, on pushes to `master`, on pull requests, and on manual dispatch: `rust` (ubuntu-latest: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`); `package` (ubuntu-latest: packages the crate, builds it from the package and installs it with `nsh add` on NSH v0.7.1); `typescript` (ubuntu-latest: installs NSH v0.7.1 through SuperNSH/nsh-builds, then `nsh check` and `nsh test` in `packages/nsh-background`); and `cross-check` (`cargo clippy --target <t> -- -D warnings` for `aarch64-apple-ios-sim` on macos-latest, and for `aarch64-linux-android`, `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu` on ubuntu-latest; all but wasm32 add `--all-targets`, so `tests/android.rs` and `tests/windows.rs` compile under their targets). Run https://github.com/SuperNSH/background/actions/runs/44381445909 (commit `test: correct the Android and Windows bridge assertions`) passed all six jobs: `rust`, `typescript` and the four `cross-check` entries. The two platform tests are compile-only; no runner executes them.
+`.github/workflows/ci.yml` runs four jobs, on pushes to `master`, on pull requests, and on manual dispatch: `rust` (ubuntu-latest: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`); `package` (ubuntu-latest: packages the crate, builds it from the package and installs it with `nsh add` on NSH v0.8.0); `typescript` (ubuntu-latest: installs NSH v0.8.0 with its official installer, then `nsh check` and `nsh test` in `packages/nsh-background`); and `cross-check` (`cargo clippy --target <t> -- -D warnings` for `aarch64-apple-ios-sim` on macos-latest, and for `aarch64-linux-android`, `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu` on ubuntu-latest; all but wasm32 add `--all-targets`, so `tests/android.rs` and `tests/windows.rs` compile under their targets). Run https://github.com/SuperNSH/background/actions/runs/44381445909 (commit `test: correct the Android and Windows bridge assertions`) passed all six jobs: `rust`, `typescript` and the four `cross-check` entries. The two platform tests are compile-only; no runner executes them.
 
 The limits are stated in [docs/parity.md](docs/parity.md): the engine is in-process (OS schedulers pending), native-to-TSX events are delivered by pull (`nextEvent`), a path newer than the last CI run and unverified until CI runs it, and web is unsupported.
 
