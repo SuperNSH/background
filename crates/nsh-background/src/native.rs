@@ -1,7 +1,3 @@
-//! The scheduler and work manager as TSX sees them: `NativeBackgroundFetch`, a class whose
-//! async members reject with a `code` on failure. Events reach TSX by pull: the handler the
-//! crate configures queues them, and TSX awaits `nextEvent` in a loop of its own.
-
 use std::{
     collections::VecDeque,
     pin::pin,
@@ -23,150 +19,86 @@ use crate::{
     Workmanager,
 };
 
-/// The fetch settings, from TSX. Unset fields keep the defaults; minutes become seconds.
 #[derive(JsObject, Clone, Debug, Default)]
 pub struct NativeFetchConfig {
-    /// The shortest interval between two fetch events, in minutes. 15 by default.
     pub minimum_fetch_interval_minutes: Option<f64>,
-    /// Keep the schedule when the app terminates. Android only.
     pub stop_on_terminate: Option<bool>,
-    /// Start the schedule at boot. Android only.
     pub start_on_boot: Option<bool>,
-    /// Run the handler when the app is not running. Android only.
     pub enable_headless: Option<bool>,
-    /// Schedule with AlarmManager, not JobScheduler. Android only.
     pub force_alarm_manager: Option<bool>,
-    /// `"none"`, `"any"`, `"unmetered"`, `"notRoaming"` or `"cellular"`.
     pub required_network_type: Option<String>,
-    /// Refuse to run when the battery is low.
     pub requires_battery_not_low: Option<bool>,
-    /// Refuse to run when storage is low.
     pub requires_storage_not_low: Option<bool>,
-    /// Refuse to run unless the device is charging.
     pub requires_charging: Option<bool>,
-    /// Refuse to run unless the device is idle.
     pub requires_device_idle: Option<bool>,
 }
 
-/// A task to schedule, from TSX. `taskId` is required; the rest keeps its defaults.
 #[derive(JsObject, Clone, Debug, Default)]
 pub struct NativeTaskConfig {
-    /// The id the task's own event carries.
     pub task_id: Option<String>,
-    /// How long to wait before the first firing, in milliseconds.
     pub delay_ms: Option<f64>,
-    /// Fire on every `delayMs`, not once.
     pub periodic: bool,
-    /// `"default"` or `"healthResearch"`.
     pub task_type: Option<String>,
-    /// The task needs a network connection.
     pub requires_network_connectivity: Option<bool>,
-    /// Keep the schedule when the app terminates. Android only.
     pub stop_on_terminate: Option<bool>,
-    /// Start the schedule at boot. Android only.
     pub start_on_boot: Option<bool>,
-    /// Run the handler when the app is not running. Android only.
     pub enable_headless: Option<bool>,
-    /// Schedule with AlarmManager, not JobScheduler. Android only.
     pub force_alarm_manager: Option<bool>,
-    /// `"none"`, `"any"`, `"unmetered"`, `"notRoaming"` or `"cellular"`.
     pub required_network_type: Option<String>,
-    /// Refuse to run when the battery is low.
     pub requires_battery_not_low: Option<bool>,
-    /// Refuse to run when storage is low.
     pub requires_storage_not_low: Option<bool>,
-    /// Refuse to run unless the device is charging.
     pub requires_charging: Option<bool>,
-    /// Refuse to run unless the device is idle.
     pub requires_device_idle: Option<bool>,
 }
 
-/// One-off work options, from TSX.
 #[derive(JsObject, Clone, Debug, Default)]
 pub struct NativeOneOffOptions {
-    /// How long to wait before the work runs, in milliseconds.
     pub initial_delay_ms: Option<f64>,
-    /// `"none"`, `"any"`, `"unmetered"`, `"notRoaming"` or `"cellular"`.
     pub required_network_type: Option<String>,
-    /// Refuse to run when the battery is low.
     pub requires_battery_not_low: Option<bool>,
-    /// Refuse to run unless the device is charging.
     pub requires_charging: Option<bool>,
-    /// Refuse to run unless the device is idle.
     pub requires_device_idle: Option<bool>,
-    /// Refuse to run when storage is low.
     pub requires_storage_not_low: Option<bool>,
-    /// `"keep"`, `"replace"`, `"append"` or `"update"`.
     pub existing_work_policy: Option<String>,
-    /// `"linear"` or `"exponential"`.
     pub backoff_policy: Option<String>,
-    /// The first backoff delay, in milliseconds.
     pub backoff_policy_delay_ms: Option<f64>,
-    /// A name to cancel the work by, besides its unique name.
     pub tag: Option<String>,
-    /// The work's input data: an object of booleans, numbers and strings.
     pub input: Option<JsonValue>,
 }
 
-/// Periodic work options, from TSX.
 #[derive(JsObject, Clone, Debug, Default)]
 pub struct NativePeriodicOptions {
-    /// The period the work fires on, in milliseconds. 15 minutes by default.
     pub frequency_ms: Option<f64>,
-    /// How far into a period the work may still fire, in milliseconds.
     pub flex_interval_ms: Option<f64>,
-    /// How long to wait before the first firing, in milliseconds.
     pub initial_delay_ms: Option<f64>,
-    /// `"none"`, `"any"`, `"unmetered"`, `"notRoaming"` or `"cellular"`.
     pub required_network_type: Option<String>,
-    /// Refuse to run when the battery is low.
     pub requires_battery_not_low: Option<bool>,
-    /// Refuse to run unless the device is charging.
     pub requires_charging: Option<bool>,
-    /// Refuse to run unless the device is idle.
     pub requires_device_idle: Option<bool>,
-    /// Refuse to run when storage is low.
     pub requires_storage_not_low: Option<bool>,
-    /// `"keep"`, `"replace"` or `"update"`.
     pub existing_periodic_work_policy: Option<String>,
-    /// `"linear"` or `"exponential"`.
     pub backoff_policy: Option<String>,
-    /// The first backoff delay, in milliseconds.
     pub backoff_policy_delay_ms: Option<f64>,
-    /// A name to cancel the work by, besides its unique name.
     pub tag: Option<String>,
-    /// The work's input data: an object of booleans, numbers and strings.
     pub input: Option<JsonValue>,
 }
 
-/// One event the handler received, as TSX reads it.
 #[derive(JsObject, Clone, Debug, PartialEq)]
 pub struct NativeTaskEvent {
-    /// The fetch task id, a scheduled task's own id, or a piece of work's task name.
     pub task_id: String,
-    /// Whether the platform gave up on the task's window.
     pub timed_out: bool,
-    /// The work's input data as an object; empty for fetch and scheduled-task events.
     pub input: JsonValue,
 }
 
-/// What a piece of work looks like from TSX.
 #[derive(JsObject, Clone, Debug)]
 pub struct NativeWorkInfo {
-    /// The unique name the work was registered under.
     pub unique_name: String,
-    /// `"scheduled"`, `"running"`, `"succeeded"`, `"failed"` or `"cancelled"`.
     pub state: String,
-    /// Whether it fires on a period.
     pub is_periodic: bool,
-    /// The task the work's event names, when it has one.
     pub task_name: Option<String>,
-    /// The tags the work was registered with.
     pub tags: Vec<String>,
 }
 
-/// The events the backend fired and TSX has not read yet. A stop clears them and wakes the
-/// reads waiting for one, which resolve `None`.
 #[derive(Default)]
 struct Events {
     queue: Mutex<VecDeque<TaskEvent>>,
@@ -184,18 +116,15 @@ impl Events {
         self.changed.notify_waiters();
     }
 
-    /// Drops what is queued and ends the reads waiting now; a read that starts later waits again.
     fn stop(&self) {
         self.queue().clear();
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.changed.notify_waiters();
     }
 
-    /// The oldest queued event, waiting for one; `None` once a stop ended this read.
     async fn next(&self) -> Option<TaskEvent> {
         let started = self.epoch.load(Ordering::SeqCst);
         loop {
-            // Registered before the checks, so an event or a stop in between wakes the wait.
             let mut waiting = pin!(self.changed.notified());
             waiting.as_mut().enable();
             if self.epoch.load(Ordering::SeqCst) != started {
@@ -210,8 +139,6 @@ impl Events {
     }
 }
 
-/// The background scheduler and work manager in one handle. Create one and keep it; every
-/// handle shares the platform's backend.
 #[class]
 pub struct NativeBackgroundFetch {
     fetch: BackgroundFetch,
@@ -221,7 +148,6 @@ pub struct NativeBackgroundFetch {
 
 #[class]
 impl NativeBackgroundFetch {
-    /// The platform's scheduler and work manager.
     pub fn new() -> NativeBackgroundFetch {
         NativeBackgroundFetch {
             fetch: BackgroundFetch::new(),
@@ -230,13 +156,11 @@ impl NativeBackgroundFetch {
         }
     }
 
-    /// Whether background work runs here: `0` restricted, `1` denied, `2` available.
     pub async fn status(this: Instance<Self>) -> Result<i32, JsError> {
         let fetch = this.with(|native| native.fetch.clone());
         Ok(i32::from(fetch.status().map_err(into_js)?.as_int()))
     }
 
-    /// Stores the fetch settings. Every event from now on queues for `nextEvent`.
     pub async fn configure(
         this: Instance<Self>,
         config: Option<NativeFetchConfig>,
@@ -249,21 +173,16 @@ impl NativeBackgroundFetch {
         Ok(i32::from(status.as_int()))
     }
 
-    /// The next event the backend fired, waiting for one. Resolves `null` when a `stop` with no
-    /// task id ends the wait, which also drops the events still queued.
     pub async fn next_event(this: Instance<Self>) -> Result<Option<NativeTaskEvent>, JsError> {
         let events = this.with(|native| native.events.clone());
         Ok(events.next().await.map(native_event))
     }
 
-    /// Arms the periodic fetch timer. Requires `configure` first.
     pub async fn start(this: Instance<Self>) -> Result<i32, JsError> {
         let fetch = this.with(|native| native.fetch.clone());
         Ok(i32::from(fetch.start().map_err(into_js)?.as_int()))
     }
 
-    /// Stops the fetch and every timer, or just the task `taskId` names. An empty id is
-    /// refused.
     pub async fn stop(this: Instance<Self>, task_id: Option<String>) -> Result<bool, JsError> {
         let (fetch, events) = this.with(|native| (native.fetch.clone(), native.events.clone()));
         let stopped = fetch.stop(task_id.as_deref()).map_err(into_js)?;
@@ -273,7 +192,6 @@ impl NativeBackgroundFetch {
         Ok(stopped)
     }
 
-    /// Arms a task's own timer, once or on a period.
     pub async fn schedule_task(
         this: Instance<Self>,
         config: NativeTaskConfig,
@@ -284,13 +202,11 @@ impl NativeBackgroundFetch {
             .map_err(into_js)
     }
 
-    /// Tells the engine the handler is done with a task. Always succeeds.
     pub async fn finish(this: Instance<Self>, task_id: String) -> Result<(), JsError> {
         let fetch = this.with(|native| native.fetch.clone());
         fetch.finish(&task_id).map_err(into_js)
     }
 
-    /// Registers work that fires once.
     pub async fn register_one_off_task(
         this: Instance<Self>,
         unique_name: String,
@@ -306,7 +222,6 @@ impl NativeBackgroundFetch {
         .map_err(into_js)
     }
 
-    /// Registers work that fires on every period.
     pub async fn register_periodic_task(
         this: Instance<Self>,
         unique_name: String,
@@ -322,7 +237,6 @@ impl NativeBackgroundFetch {
         .map_err(into_js)
     }
 
-    /// Cancels the work under `uniqueName`.
     pub async fn cancel_by_unique_name(
         this: Instance<Self>,
         unique_name: String,
@@ -331,19 +245,16 @@ impl NativeBackgroundFetch {
         work.cancel_by_unique_name(&unique_name).map_err(into_js)
     }
 
-    /// Cancels every work registered with `tag`.
     pub async fn cancel_by_tag(this: Instance<Self>, tag: String) -> Result<(), JsError> {
         let work = this.with(|native| native.work.clone());
         work.cancel_by_tag(&tag).map_err(into_js)
     }
 
-    /// Cancels every piece of work.
     pub async fn cancel_all(this: Instance<Self>) -> Result<(), JsError> {
         let work = this.with(|native| native.work.clone());
         work.cancel_all().map_err(into_js)
     }
 
-    /// Whether the work under `uniqueName` is scheduled or running.
     pub async fn is_scheduled_by_unique_name(
         this: Instance<Self>,
         unique_name: String,
@@ -353,7 +264,6 @@ impl NativeBackgroundFetch {
             .map_err(into_js)
     }
 
-    /// The work under `uniqueName`, when it exists.
     pub async fn get_work_info(
         this: Instance<Self>,
         unique_name: String,
@@ -372,7 +282,6 @@ impl Default for NativeBackgroundFetch {
     }
 }
 
-/// The error a rejection carries: its message, and the `code` apps match on.
 fn into_js(error: BackgroundError) -> JsError {
     JsError::Error(error.kind().message().to_owned()).with_code(error.code())
 }
@@ -381,8 +290,6 @@ fn invalid(message: &str) -> JsError {
     JsError::Error(message.to_owned()).with_code(ErrorKind::InvalidArgument.code())
 }
 
-/// `"none"` by absence; an unknown string is an invalid argument, as the references refuse
-/// a strength they do not know.
 fn network_type(value: Option<&str>) -> Result<NetworkType, JsError> {
     match value {
         None | Some("none") => Ok(NetworkType::None),
@@ -444,8 +351,6 @@ fn backoff_policy(value: Option<&str>) -> Result<Option<BackoffPolicy>, JsError>
     }
 }
 
-/// The constraints of work options. Every field unset stays unset, so an absent object
-/// never turns into an all-off one.
 #[allow(clippy::too_many_arguments)]
 fn constraints(
     battery: Option<bool>,
@@ -474,7 +379,6 @@ fn constraints(
     }))
 }
 
-/// Milliseconds to a duration; a negative or non-finite number is an invalid argument.
 fn duration_ms(value: Option<f64>) -> Result<Option<Duration>, JsError> {
     match value {
         None => Ok(None),
@@ -483,7 +387,6 @@ fn duration_ms(value: Option<f64>) -> Result<Option<Duration>, JsError> {
     }
 }
 
-/// Minutes to seconds; a negative or non-finite number is an invalid argument.
 fn interval_minutes(minutes: Option<f64>) -> Result<Duration, JsError> {
     match minutes {
         None => Ok(FetchConfig::default().minimum_fetch_interval),
@@ -516,7 +419,6 @@ fn to_task_config(native: NativeTaskConfig) -> Result<TaskConfig, JsError> {
         periodic: native.periodic,
         task_type: task_type(native.task_type.as_deref())?,
         requires_network_connectivity: native.requires_network_connectivity.unwrap_or(false),
-        // The Android-only fields keep FetchConfig's own defaults.
         stop_on_terminate: native.stop_on_terminate.unwrap_or(true),
         start_on_boot: native.start_on_boot.unwrap_or(false),
         enable_headless: native.enable_headless.unwrap_or(false),
@@ -569,8 +471,6 @@ fn to_periodic_options(native: NativePeriodicOptions) -> Result<PeriodicOptions,
     })
 }
 
-/// The input data of a work request: an object of booleans, numbers and strings. Whole numbers
-/// are integers, as `InputValue::Int`. Anything nested, null or an array is refused.
 fn to_input(value: Option<JsonValue>) -> Result<Input, JsError> {
     let refused = || invalid("input must be an object of booleans, numbers and strings");
     let fields = match value {
@@ -602,7 +502,6 @@ fn to_input(value: Option<JsonValue>) -> Result<Input, JsError> {
         .collect()
 }
 
-/// An input back as the object TSX reads.
 fn input_object(input: Input) -> JsonValue {
     JsonValue::Object(
         input
@@ -755,7 +654,6 @@ mod tests {
         assert!(config.requires_network_connectivity);
         assert!(!config.stop_on_terminate);
         assert_eq!(config.required_network_type, NetworkType::Cellular);
-        // The fields TSX left out keep TaskConfig's own defaults.
         assert_eq!(
             config,
             TaskConfig {
@@ -823,7 +721,6 @@ mod tests {
             }
         );
 
-        // A constraints object with every field unset stays unset.
         assert_eq!(
             to_one_off_options(NativeOneOffOptions::default())
                 .unwrap()
@@ -831,7 +728,6 @@ mod tests {
             None
         );
 
-        // The reference's newest variants parse like the rest.
         let updated = to_one_off_options(NativeOneOffOptions {
             existing_work_policy: Some("update".to_owned()),
             ..NativeOneOffOptions::default()

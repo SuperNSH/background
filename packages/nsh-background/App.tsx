@@ -1,7 +1,6 @@
 import { effect, mount, signal, Text, View } from "nsh";
 import { asBackgroundError, BackgroundFetch, FETCH_TASK_ID, memoryBackend } from "./src";
 
-/** The demo's fetch runs on the memory backend; a dev machine has no OS scheduler to ask. */
 const backend = memoryBackend();
 const fetcher = new BackgroundFetch({ backend });
 
@@ -11,7 +10,6 @@ function App() {
   effect(() => {
     void fetcher
       .configure({ minimumFetchIntervalMinutes: 15 }, (taskId) => message.set(taskId))
-      // The memory backend fires nothing on its own; emit one fetch event as a timer would.
       .then(() => backend.emit({ taskId: FETCH_TASK_ID, timedOut: false, input: {} }));
   });
   const stop = () => {

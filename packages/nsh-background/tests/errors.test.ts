@@ -1,4 +1,3 @@
-// The pinned error contract in docs/goals.md: Rust's codes and messages, verbatim.
 import { expect, test } from "nsh/test";
 import { asBackgroundError, BackgroundError, type BackgroundErrorCode } from "../src";
 
@@ -24,14 +23,12 @@ test("asBackgroundError keeps a known code", () => {
   expect(kept.code).toBe("ERR_BACKGROUND_NOT_CONFIGURED");
   expect(kept.message).toBe(MESSAGES.ERR_BACKGROUND_NOT_CONFIGURED);
 
-  // A host rejection that already carries a known code keeps it; the message stays Rust's.
   const carried = asBackgroundError({ code: "ERR_BACKGROUND_NOT_AVAILABLE", message: "the host said no" });
   expect(carried.code).toBe("ERR_BACKGROUND_NOT_AVAILABLE");
   expect(carried.message).toBe(MESSAGES.ERR_BACKGROUND_NOT_AVAILABLE);
 });
 
 test("asBackgroundError unwraps an ERR_NSH_HOST_ERROR prefixed with a known code", () => {
-  // A host's rejection carries ERR_NSH_HOST_ERROR with `<CODE>: text` as the message.
   for (const [code, message] of Object.entries(MESSAGES)) {
     const unwrapped = asBackgroundError({ code: "ERR_NSH_HOST_ERROR", message: `${code}: whatever the host said` });
     expect(unwrapped.code).toBe(code);
@@ -47,7 +44,6 @@ test("asBackgroundError maps anything unknown to ERR_BACKGROUND_BACKEND", () => 
   };
   backend(new Error("the scheduler exploded"));
   backend({ code: "ERR_SOMETHING_ELSE", message: "not one of ours" });
-  // A host error whose message names no known code is a backend failure too.
   backend({ code: "ERR_NSH_HOST_ERROR", message: "ERR_BACKGROUND_MADE_UP: not a code" });
   backend({ code: "ERR_NSH_HOST_ERROR", message: "no code anywhere" });
   backend(null);

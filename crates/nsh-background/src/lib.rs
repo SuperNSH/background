@@ -1,11 +1,3 @@
-//! Background work for Native Shell apps: periodic fetch and deferred tasks, within the OS's
-//! limits.
-//!
-//! [`BackgroundFetch`] follows `background_fetch`: configure a handler, start the periodic
-//! fetch, schedule one-off tasks. [`Workmanager`] follows `workmanager`: register one-off and
-//! periodic work by unique name, cancel it by name or tag. Each call resolves exactly once,
-//! with a value or a [`BackgroundError`] carrying a stable code.
-
 mod backend;
 mod error;
 mod fake;
@@ -40,7 +32,6 @@ pub use platform::UnsupportedBackend;
 pub use scheduler::{BackgroundFetch, FETCH_TASK_ID};
 pub use work::{OneOffOptions, PeriodicOptions, Workmanager};
 
-/// The crate's UI set: what TSX imports from `nsh-background/native`.
 #[native_module("nsh-background/native")]
 fn native(registry: &mut Registry) {
     registry.class::<NativeBackgroundFetch>();

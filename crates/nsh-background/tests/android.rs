@@ -1,5 +1,3 @@
-//! Android's bridge through the public API: available, and under WorkManager's 15-minute
-//! floor. Compiled only under an Android target; no runner executes it.
 #![cfg(target_os = "android")]
 
 use std::{

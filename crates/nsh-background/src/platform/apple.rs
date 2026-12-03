@@ -1,7 +1,3 @@
-//! The apple bridge: the engine under Apple's fetch floor. iOS never fires a background fetch
-//! faster than every 15 minutes, so a shorter configured interval is lifted to one. Until the
-//! BGTaskScheduler integration lands (docs/parity.md), execution is in-process.
-
 use std::time::Duration;
 
 use crate::{
@@ -11,11 +7,9 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// The apple backend of v0.1: [`LocalBackend`] under Apple's floor for background fetch.
 pub(crate) struct NativeBackend(LocalBackend);
 
 impl NativeBackend {
-    /// The engine with Apple's 15-minute floor under the fetch interval.
     pub(crate) fn new() -> Self {
         Self(LocalBackend::new(Limits {
             min_fetch_interval: Duration::from_secs(15 * 60),
@@ -99,7 +93,6 @@ mod tests {
         backend.start().await.unwrap();
         settle().await;
 
-        // A smaller floor would already have fired; the first fetch waits the full quarter hour.
         tokio::time::advance(14 * MINUTE).await;
         settle().await;
         assert_eq!(events.lock().unwrap().len(), 0);

@@ -1,6 +1,3 @@
-//! `BackgroundFetch`: the periodic-fetch scheduler, with the validation the references apply
-//! before any backend sees a call.
-
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::{
@@ -9,12 +6,10 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig},
 };
 
-/// The task id of the periodic fetch event, the references' own value.
 pub const FETCH_TASK_ID: &str = "flutter_background_fetch";
 
 struct Shared {
     backend: Arc<dyn Backend>,
-    // Configure-before-start is this type's rule; the backend only stores state.
     configured: Mutex<bool>,
 }
 
@@ -26,17 +21,12 @@ impl Shared {
     }
 }
 
-/// The periodic-fetch scheduler, as `background_fetch` names it.
-///
-/// Clones share one scheduler. [`BackgroundFetch::new`] returns the platform's shared handle,
-/// so every handle in one app shares it too.
 #[derive(Clone)]
 pub struct BackgroundFetch {
     shared: Arc<Shared>,
 }
 
 impl BackgroundFetch {
-    /// The platform's scheduler over the process's one backend.
     pub fn new() -> Self {
         static PLATFORM: OnceLock<BackgroundFetch> = OnceLock::new();
         PLATFORM
@@ -44,7 +34,6 @@ impl BackgroundFetch {
             .clone()
     }
 
-    /// A scheduler through `backend`, with its own state. Tests and fakes use this.
     pub fn with_backend(backend: impl Backend + 'static) -> Self {
         Self::from_arc(Arc::new(backend))
     }
@@ -58,8 +47,6 @@ impl BackgroundFetch {
         }
     }
 
-    /// Stores the fetch settings and the handler every event goes to. A zero
-    /// `minimum_fetch_interval` is refused; the platform's floor applies after it.
     pub fn configure(
         &self,
         config: FetchConfig,
@@ -74,7 +61,6 @@ impl BackgroundFetch {
         Ok(status)
     }
 
-    /// Arms the periodic fetch timer. Requires [`BackgroundFetch::configure`] first.
     pub fn start(&self) -> Result<Status, BackgroundError> {
         if !*self.shared.configured() {
             return Err(BackgroundError::new(ErrorKind::NotConfigured));
@@ -82,8 +68,6 @@ impl BackgroundFetch {
         resolve_now(self.shared.backend.start())
     }
 
-    /// Stops the fetch and every timer, or just the scheduled task `task_id` names. An empty
-    /// id is refused.
     pub fn stop(&self, task_id: Option<&str>) -> Result<bool, BackgroundError> {
         if task_id.is_some_and(|id| id.trim().is_empty()) {
             return Err(BackgroundError::new(ErrorKind::InvalidArgument));
@@ -91,13 +75,10 @@ impl BackgroundFetch {
         resolve_now(self.shared.backend.stop(task_id))
     }
 
-    /// Whether background work runs here.
     pub fn status(&self) -> Result<Status, BackgroundError> {
         resolve_now(self.shared.backend.status())
     }
 
-    /// Arms a task's own timer, once or on a period. Requires configure first; an empty or
-    /// whitespace `task_id` is refused.
     pub fn schedule_task(&self, config: TaskConfig) -> Result<bool, BackgroundError> {
         if !*self.shared.configured() {
             return Err(BackgroundError::new(ErrorKind::NotConfigured));
@@ -108,8 +89,6 @@ impl BackgroundFetch {
         resolve_now(self.shared.backend.schedule_task(config))
     }
 
-    /// Tells the engine the handler is done with a task. Always succeeds; an unknown id
-    /// is a no-op.
     pub fn finish(&self, task_id: &str) -> Result<(), BackgroundError> {
         resolve_now(self.shared.backend.finish(task_id))
     }
@@ -255,7 +234,6 @@ mod tests {
                 .code(),
             "ERR_BACKGROUND_BACKEND"
         );
-        // A failed configure leaves the scheduler unconfigured.
         assert_eq!(
             fetch.start().unwrap_err().code(),
             "ERR_BACKGROUND_NOT_CONFIGURED"

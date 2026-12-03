@@ -1,6 +1,3 @@
-//! `Workmanager`: one-off and periodic work by unique name, with the validation the
-//! references apply. Work needs no configure; its events wait for a configured handler.
-
 use std::sync::{Arc, OnceLock};
 
 use crate::{
@@ -9,60 +6,36 @@ use crate::{
     options::{ExistingPeriodicWorkPolicy, ExistingWorkPolicy, WorkInfo},
 };
 
-/// The options of one piece of one-off work. Unset fields keep these defaults.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OneOffOptions {
-    /// The work's input data.
     pub input: crate::options::Input,
-    /// How long to wait before the work runs. `None` runs at once.
     pub initial_delay: Option<std::time::Duration>,
-    /// The conditions the work waits for.
     pub constraints: Option<crate::options::Constraints>,
-    /// What a registration under a taken name does to the existing work. `None` keeps it.
     pub existing_work_policy: Option<ExistingWorkPolicy>,
-    /// How a failed attempt waits before its next one.
     pub backoff_policy: Option<crate::options::BackoffPolicy>,
-    /// The first backoff delay.
     pub backoff_policy_delay: Option<std::time::Duration>,
-    /// A name to cancel the work by, besides its unique name.
     pub tag: Option<String>,
 }
 
-/// The options of one piece of periodic work. Unset fields keep these defaults.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PeriodicOptions {
-    /// The period the work fires on. `None` is the 15-minute default.
     pub frequency: Option<std::time::Duration>,
-    /// How far into a period the work may still fire.
     pub flex_interval: Option<std::time::Duration>,
-    /// The work's input data.
     pub input: crate::options::Input,
-    /// How long to wait before the first firing. `None` runs at once.
     pub initial_delay: Option<std::time::Duration>,
-    /// The conditions the work waits for.
     pub constraints: Option<crate::options::Constraints>,
-    /// What a registration under a taken name does to the existing work. `None` keeps it.
     pub existing_periodic_work_policy: Option<ExistingPeriodicWorkPolicy>,
-    /// How a failed attempt waits before its next one.
     pub backoff_policy: Option<crate::options::BackoffPolicy>,
-    /// The first backoff delay.
     pub backoff_policy_delay: Option<std::time::Duration>,
-    /// A name to cancel the work by, besides its unique name.
     pub tag: Option<String>,
 }
 
-/// The work manager, as `workmanager` names it.
-///
-/// Clones share one manager. [`Workmanager::new`] returns the platform's shared handle, so
-/// every handle in one app shares it too.
 #[derive(Clone)]
 pub struct Workmanager {
     backend: Arc<dyn Backend>,
 }
 
 impl Workmanager {
-    /// Every name-taking call refuses an empty or whitespace name, as the scheduler's own
-    /// id checks do.
     fn checked(name: &str) -> Result<(), BackgroundError> {
         if name.trim().is_empty() {
             Err(BackgroundError::new(ErrorKind::InvalidArgument))
@@ -71,7 +44,6 @@ impl Workmanager {
         }
     }
 
-    /// The platform's work manager over the process's one backend.
     pub fn new() -> Self {
         static PLATFORM: OnceLock<Workmanager> = OnceLock::new();
         PLATFORM
@@ -81,14 +53,12 @@ impl Workmanager {
             .clone()
     }
 
-    /// A work manager through `backend`. Tests and fakes use this.
     pub fn with_backend(backend: impl Backend + 'static) -> Self {
         Self {
             backend: Arc::new(backend),
         }
     }
 
-    /// Registers work that fires once, `delay` after the call at the latest.
     pub fn register_one_off_task(
         &self,
         unique_name: &str,
@@ -125,7 +95,6 @@ impl Workmanager {
         resolve_now(self.backend.register(request))
     }
 
-    /// Registers work that fires on every `frequency`, the 15-minute default when unset.
     pub fn register_periodic_task(
         &self,
         unique_name: &str,
@@ -164,7 +133,6 @@ impl Workmanager {
         resolve_now(self.backend.register(request))
     }
 
-    /// Cancels the work under `unique_name`.
     pub fn cancel_by_unique_name(&self, unique_name: &str) -> Result<(), BackgroundError> {
         Self::checked(unique_name)?;
         resolve_now(
@@ -173,24 +141,20 @@ impl Workmanager {
         )
     }
 
-    /// Cancels every work registered with `tag`.
     pub fn cancel_by_tag(&self, tag: &str) -> Result<(), BackgroundError> {
         Self::checked(tag)?;
         resolve_now(self.backend.cancel(CancelBy::Tag(tag.to_owned())))
     }
 
-    /// Cancels every piece of work.
     pub fn cancel_all(&self) -> Result<(), BackgroundError> {
         resolve_now(self.backend.cancel(CancelBy::All))
     }
 
-    /// Whether the work under `unique_name` is scheduled or running.
     pub fn is_scheduled_by_unique_name(&self, unique_name: &str) -> Result<bool, BackgroundError> {
         Self::checked(unique_name)?;
         resolve_now(self.backend.is_scheduled(unique_name))
     }
 
-    /// The work under `unique_name`, when it exists.
     pub fn get_work_info(&self, unique_name: &str) -> Result<Option<WorkInfo>, BackgroundError> {
         Self::checked(unique_name)?;
         resolve_now(self.backend.work_info(unique_name))

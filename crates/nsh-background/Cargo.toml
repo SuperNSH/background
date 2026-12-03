@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "../../README.md"
-# crates.io finds NSH modules by this keyword.
 keywords = ["nshm", "nsh", "background"]
 
 [lib]
@@ -17,7 +16,6 @@ path = "src/lib.rs"
 [dependencies]
 nsh-core = "0.8.0"
 thiserror = "2"
-# `rt`: LocalBackend's timers are spawned tasks, aborted when the backend drops.
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 
 [dev-dependencies]

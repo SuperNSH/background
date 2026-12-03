@@ -1,11 +1,9 @@
-/** The codes a background rejection carries. Apps match on `code`. */
 export type BackgroundErrorCode =
   | "ERR_BACKGROUND_NOT_AVAILABLE"
   | "ERR_BACKGROUND_NOT_CONFIGURED"
   | "ERR_BACKGROUND_INVALID_ARGUMENT"
   | "ERR_BACKGROUND_BACKEND";
 
-/** Same wording as the Rust crate's messages. None holds the reason text. */
 const MESSAGES: Record<BackgroundErrorCode, string> = {
   ERR_BACKGROUND_NOT_AVAILABLE: "Background execution is not available on this target.",
   ERR_BACKGROUND_NOT_CONFIGURED: "Configure the scheduler with a task handler before starting it.",
@@ -15,7 +13,6 @@ const MESSAGES: Record<BackgroundErrorCode, string> = {
 
 const KNOWN = new Set<string>(Object.keys(MESSAGES));
 
-/** A rejection of the background API. `code` is the stable name; the message says what to do. */
 export class BackgroundError extends Error {
   readonly code: BackgroundErrorCode;
 
@@ -26,11 +23,6 @@ export class BackgroundError extends Error {
   }
 }
 
-/**
- * Turns whatever the native side or a host threw into a coded `BackgroundError`. A host's
- * rejection carries `ERR_NSH_HOST_ERROR`, and its message starts with the code, as
- * `ERR_BACKGROUND_NOT_CONFIGURED: text`. Anything unknown is a backend failure.
- */
 export function asBackgroundError(error: unknown): BackgroundError {
   if (error instanceof BackgroundError) return error;
   const raw = (error ?? {}) as { code?: unknown; message?: unknown };

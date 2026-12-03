@@ -1,5 +1,3 @@
-//! Windows's bridge through the public API: available, with no floor under the fetch
-//! interval. Compiled only under a Windows target; no runner executes it.
 #![cfg(target_os = "windows")]
 
 use std::{

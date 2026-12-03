@@ -1,4 +1,3 @@
-// The fetch surface driven through memoryBackend, mirroring the Rust rows in docs/goals.md.
 import { expect, test } from "nsh/test";
 import {
   BackgroundFetch,
@@ -58,7 +57,6 @@ test("the default onTimeout finishes the task", async () => {
 
   await fetch.configure({}, (taskId) => events.push(taskId));
   backend.emit({ taskId: "task-1", timedOut: true, input: {} });
-  // finish() runs its body synchronously; one microtask lets the voided promise settle.
   await Promise.resolve();
   expect(backend.finishes()).toBe(1);
   expect(events).toEqual([]);

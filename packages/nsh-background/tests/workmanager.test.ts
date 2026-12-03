@@ -1,4 +1,3 @@
-// The work surface driven through memoryBackend, mirroring the Rust rows in docs/goals.md.
 import { expect, test } from "nsh/test";
 import {
   memoryBackend,
@@ -52,7 +51,6 @@ test("registerOneOffTask builds the WorkRequest the backend receives", async () 
     tag: "media",
   });
 
-  // Without options the request carries the defaults: no delay, no constraints, empty input.
   await work.registerOneOffTask("once", "onceTask");
   expect(backend.lastRequest()).toEqual({
     kind: "oneOff",
@@ -96,7 +94,6 @@ test("registerPeriodicTask builds the WorkRequest the backend receives", async (
 
 test("cancelByUniqueName, cancelByTag and cancelAll pass the right CancelBy", async () => {
   const backend = memoryBackend();
-  // memoryBackend's cancel records only its count; this wrapper captures the CancelBy it gets.
   const bys: CancelBy[] = [];
   const recording: BackgroundBackend = {
     ...backend,

@@ -2,8 +2,6 @@ import { expect, test } from "nsh/test";
 import { BackgroundFetch, Workmanager } from "../src";
 import { rustBackend } from "../src/rust";
 
-// Through the crate itself: work with input crosses the bridge, and a stop with no task id ends
-// the event pump so nothing is left waiting on the native side.
 test("the crate takes work with input data and stops without leaving a read waiting", async () => {
   const backend = rustBackend();
   const fetch = new BackgroundFetch({ backend });

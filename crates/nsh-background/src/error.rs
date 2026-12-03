@@ -1,24 +1,14 @@
-//! The errors a call reports. Each has a stable code; a message says what to do.
-
 use std::fmt;
 
-/// What went wrong, as a stable code; see [`BackgroundError::code`].
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// Background execution does not run on this target, the web included.
     NotAvailable,
-    /// The scheduler has no configured handler yet; `start` and `schedule_task` need one.
     NotConfigured,
-    /// An argument is empty or not allowed on this platform, such as a task id of only spaces.
     InvalidArgument,
-    /// The platform's background scheduler failed; `status` holds its own code where it gives one.
     Backend,
 }
 
-/// A failed scheduler or work call.
-///
-/// `Display` names the code and the message. Neither holds app data.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}", .kind.message())]
 pub struct BackgroundError {
@@ -27,36 +17,30 @@ pub struct BackgroundError {
 }
 
 impl BackgroundError {
-    /// An error of `kind`, with no platform status.
     pub fn new(kind: ErrorKind) -> Self {
         Self { kind, status: None }
     }
 
-    /// The same error, carrying the platform's own status code.
     #[must_use]
     pub fn with_status(mut self, status: i64) -> Self {
         self.status = Some(status);
         self
     }
 
-    /// What went wrong.
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The platform's status code, when the platform gave one.
     pub fn status(&self) -> Option<i64> {
         self.status
     }
 
-    /// The stable code, such as `ERR_BACKGROUND_NOT_CONFIGURED`. Apps match on this.
     pub fn code(&self) -> &'static str {
         self.kind.code()
     }
 }
 
 impl ErrorKind {
-    /// The stable code of this kind.
     pub fn code(self) -> &'static str {
         match self {
             ErrorKind::NotAvailable => "ERR_BACKGROUND_NOT_AVAILABLE",
@@ -66,7 +50,6 @@ impl ErrorKind {
         }
     }
 
-    /// What to do about it, in one sentence.
     pub fn message(self) -> &'static str {
         match self {
             ErrorKind::NotAvailable => "Background execution is not available on this target.",

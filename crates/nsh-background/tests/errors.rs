@@ -1,6 +1,3 @@
-//! The pinned error tests: the code table, the argument and configure gates, and the
-//! unsupported-target semantics.
-
 use std::{future::ready, sync::Arc, time::Duration};
 
 use nsh_background::{
@@ -9,8 +6,6 @@ use nsh_background::{
     WorkInfo, WorkKind, WorkRequest, Workmanager,
 };
 
-/// The pinned unsupported table, as a local stub. The crate's own `UnsupportedBackend` is
-/// line-audited against exactly these answers.
 struct StubUnsupported;
 
 impl Backend for StubUnsupported {
@@ -113,7 +108,6 @@ fn every_kind_has_its_code_and_a_message() {
         assert_eq!(error.status(), None);
         assert_eq!(error.to_string(), message);
 
-        // with_status round-trips: the status rides along, the kind and code stay.
         let carried = error.with_status(7);
         assert_eq!(carried.kind(), kind);
         assert_eq!(carried.code(), code);
@@ -126,7 +120,6 @@ fn every_kind_has_its_code_and_a_message() {
 fn empty_or_whitespace_ids_are_refused_without_touching_the_backend() {
     let backend = FakeBackend::new();
     let fetch = BackgroundFetch::with_backend(backend.clone());
-    // schedule_task checks ids only after the configure gate, so configure first.
     fetch.configure(FetchConfig::default(), |_| {}).unwrap();
     let error = fetch
         .schedule_task(TaskConfig {
@@ -172,7 +165,6 @@ fn start_before_configure_is_refused() {
     assert_eq!(backend.starts(), 0);
     assert_eq!(backend.schedules(), 0);
 
-    // status, stop and finish still resolve.
     assert_eq!(fetch.status(), Ok(Status::Available));
     assert_eq!(fetch.stop(None), Ok(false));
     fetch.finish("any").unwrap();
@@ -182,7 +174,6 @@ fn start_before_configure_is_refused() {
 
 #[tokio::test]
 async fn the_unsupported_semantics_answer_plainly_and_fail_coded() {
-    // The pinned table, at the backend seam.
     let backend = StubUnsupported;
     assert_eq!(backend.status().await, Ok(Status::Restricted));
     assert_eq!(
@@ -230,7 +221,6 @@ async fn the_unsupported_semantics_answer_plainly_and_fail_coded() {
         backend.cancel(cancel_by).await.unwrap();
     }
 
-    // The same table through the app-facing types.
     let fetch = BackgroundFetch::with_backend(StubUnsupported);
     assert_eq!(fetch.status(), Ok(Status::Restricted));
     assert_eq!(
@@ -240,7 +230,6 @@ async fn the_unsupported_semantics_answer_plainly_and_fail_coded() {
             .code(),
         "ERR_BACKGROUND_NOT_AVAILABLE"
     );
-    // configure never landed, so the scheduler's own gate answers before the backend can.
     assert_eq!(
         fetch.start().unwrap_err().code(),
         "ERR_BACKGROUND_NOT_CONFIGURED"

@@ -1,6 +1,3 @@
-//! A target with no background bridge, the web included: nothing can be scheduled, and every
-//! scheduling call fails with `ERR_BACKGROUND_NOT_AVAILABLE`.
-
 use std::future::ready;
 
 use crate::{
@@ -9,9 +6,6 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// The backend of a target background work cannot run on. The platform offers none of the
-/// capability, as biometrics found for its prompt, so `status` is restricted, not denied:
-/// unavailable with no way to enable it, the references' restricted case.
 pub struct UnsupportedBackend;
 
 impl Backend for UnsupportedBackend {

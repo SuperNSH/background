@@ -2,7 +2,6 @@ import type { BackgroundBackend } from "./backend";
 import { BackgroundError, type BackgroundErrorCode } from "./errors";
 import type { FetchConfig, Status, TaskEvent, WorkInfo, WorkRequest } from "./options";
 
-/** What a memory backend answers before a test scripts it. */
 export interface MemoryBackendConfig {
   status?: Status;
   stopAnswer?: boolean;
@@ -11,18 +10,13 @@ export interface MemoryBackendConfig {
   workInfo?: WorkInfo | null;
 }
 
-/** A backend the test drives: it scripts answers, emits events and counts calls. */
 export interface MemoryBackend extends BackgroundBackend {
   setStatus(status: Status): void;
-  /** Makes the next `configure` reject with this code, then clears the script. */
   setConfigureError(code: BackgroundErrorCode): void;
-  /** Makes the next `start` reject with this code, then clears the script. */
   setStartError(code: BackgroundErrorCode): void;
   setStopAnswer(answer: boolean): void;
   setScheduleAnswer(answer: boolean): void;
-  /** Makes the next `register` reject with this code, then clears the script. */
   setRegisterError(code: BackgroundErrorCode): void;
-  /** Makes the next `cancel` reject with this code, then clears the script. */
   setCancelError(code: BackgroundErrorCode): void;
   setIsScheduled(answer: boolean): void;
   setWorkInfo(info: WorkInfo | null): void;
@@ -33,14 +27,12 @@ export interface MemoryBackend extends BackgroundBackend {
   finishes(): number;
   registers(): number;
   cancels(): number;
-  /** Emits an event to the configured handler, as a platform timer would. */
   emit(event: TaskEvent): void;
   hasHandler(): boolean;
   lastConfig(): FetchConfig | undefined;
   lastRequest(): WorkRequest | undefined;
 }
 
-/** A memory backend, for tests and for apps that run without a scheduler. */
 export function memoryBackend(config: MemoryBackendConfig = {}): MemoryBackend {
   let status = config.status ?? "available";
   let configureCode: BackgroundErrorCode | undefined;
@@ -107,7 +99,6 @@ export function memoryBackend(config: MemoryBackendConfig = {}): MemoryBackend {
     isScheduled: async () => isScheduled,
     workInfo: async () => workInfo,
     cancel: async () => {
-      // The crate's FakeBackend counts the call even when the scripted error fires.
       cancels += 1;
       if (cancelCode !== undefined) {
         const code = cancelCode;

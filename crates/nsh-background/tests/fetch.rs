@@ -1,5 +1,3 @@
-//! The pinned fetch tests: what fires, when, and what each control call answers.
-
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -12,7 +10,6 @@ use nsh_background::{
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// The recorded events and a handler that records into them; one per configure.
 fn recording() -> (
     Arc<Mutex<Vec<TaskEvent>>>,
     impl Fn(TaskEvent) + Send + Sync + 'static,
@@ -35,7 +32,6 @@ fn ids(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<String> {
         .collect()
 }
 
-/// Lets the timer tasks a paused clock woke run before the test counts their events.
 async fn settle() {
     for _ in 0..4 {
         tokio::task::yield_now().await;
@@ -50,7 +46,6 @@ async fn fetch_events_fire_once_per_interval_after_start() {
     fetch.start().unwrap();
     settle().await;
 
-    // The first event waits a full interval; a partial one is not enough.
     tokio::time::advance(14 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 0);
@@ -88,7 +83,6 @@ async fn stop_halts_fetch_and_cancels_pending_tasks() {
     assert_eq!(fetch.stop(None), Ok(true));
     tokio::time::advance(60 * MINUTE).await;
     settle().await;
-    // Neither the fetch timer nor the pending task ever fires again.
     assert_eq!(count(&events), 0);
     assert_eq!(fetch.stop(None), Ok(false));
 }
@@ -115,7 +109,6 @@ async fn stop_task_cancels_one_scheduled_task_only() {
     assert_eq!(ids(&events), ["b"]);
     assert_eq!(fetch.stop(Some("unknown")), Ok(false));
 
-    // "a" stays cancelled across its own deadline.
     tokio::time::advance(5 * MINUTE).await;
     settle().await;
     assert_eq!(ids(&events), ["b"]);
@@ -143,7 +136,6 @@ async fn a_task_fires_after_its_delay_and_a_periodic_repeats() {
         .unwrap();
     settle().await;
 
-    // The periodic fires once per delay; each advance crosses one deadline only.
     tokio::time::advance(4 * MINUTE).await;
     settle().await;
     assert_eq!(ids(&events), ["each4"]);
@@ -213,7 +205,6 @@ async fn the_fetch_interval_floors_to_the_platform_minimum() {
     fetch.start().unwrap();
     settle().await;
 
-    // The floor replaces the configured minute.
     tokio::time::advance(14 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 0);
@@ -221,7 +212,6 @@ async fn the_fetch_interval_floors_to_the_platform_minimum() {
     settle().await;
     assert_eq!(count(&events), 1);
 
-    // The next minute adds none: the period is the floored 15 minutes.
     tokio::time::advance(MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 1);

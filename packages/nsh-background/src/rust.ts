@@ -20,16 +20,10 @@ import {
   type WorkState,
 } from "./options";
 
-/**
- * The Rust crate's scheduler and work manager (`nsh-background/native`). The app or package
- * must list the crate under `"rust"` in `nsh.json`; importing this module without it fails
- * the bundle.
- */
 export function rustBackend(): BackgroundBackend {
   return new RustBackend();
 }
 
-/** The native side's numbers, as `Status` names them. Anything else reads as restricted. */
 function toStatus(value: number): Status {
   if (value === STATUS_AVAILABLE) return "available";
   if (value === STATUS_DENIED) return "denied";
@@ -37,7 +31,6 @@ function toStatus(value: number): Status {
 }
 
 function nativeOneOffOptions(request: WorkRequest): NativeOneOffOptions {
-  // The constraints spread in: their field names are the native option's own.
   const options: NativeOneOffOptions = { ...request.constraints };
   if (request.initialDelayMs !== undefined) options.initialDelayMs = request.initialDelayMs;
   if (request.existingWorkPolicy !== undefined) options.existingWorkPolicy = request.existingWorkPolicy;
@@ -92,15 +85,12 @@ class RustBackend implements BackgroundBackend {
   stop(taskId?: string | null): Promise<boolean> {
     return this.settle(async () => {
       const stopped = await this.native.stop(taskId);
-      // A stop with no task id ends the crate's waiting `nextEvent`, so the pump ends with it; the
-      // next `start` or `configure` runs one again.
       if (taskId === undefined || taskId === null) this.pumping = false;
       return stopped;
     });
   }
 
   scheduleTask(config: TaskConfig): Promise<boolean> {
-    // `periodic` is the one field the native struct wants outright; the rest pass by name.
     const native: NativeTaskConfig = { ...config, periodic: config.periodic ?? false };
     return this.settle(() => this.native.scheduleTask(native));
   }
@@ -130,7 +120,6 @@ class RustBackend implements BackgroundBackend {
       ? null
       : {
           uniqueName: info.uniqueName,
-          // The native side names exactly WorkState's five variants.
           state: info.state as WorkState,
           isPeriodic: info.isPeriodic,
           taskName: info.taskName ?? undefined,
@@ -144,7 +133,6 @@ class RustBackend implements BackgroundBackend {
     return this.settle(() => this.native.cancelByTag(by.tag));
   }
 
-  // Pulls the crate's events, one `nextEvent` at a time, until a stop resolves it with null.
   private pump(): void {
     if (this.pumping) return;
     this.pumping = true;
@@ -156,7 +144,6 @@ class RustBackend implements BackgroundBackend {
           this.onTask?.({ taskId: event.taskId, timedOut: event.timedOut, input: event.input as Input });
         }
       } catch {
-        // The native object went away: the stream simply ends.
         this.pumping = false;
       }
     })();

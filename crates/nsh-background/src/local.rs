@@ -1,8 +1,3 @@
-//! The in-process engine every bridge of v0.1 delegates to: tokio timers, one event per
-//! firing, nothing armed until a call arms it.
-//!
-//! Dropping the backend aborts every timer it owns; a timer that fired never fires twice.
-
 use std::{
     collections::HashMap,
     future::ready,
@@ -22,18 +17,14 @@ use crate::{
     scheduler::FETCH_TASK_ID,
 };
 
-/// The floor a platform puts under the configured fetch interval. The default of
-/// [`Duration::ZERO`] is no floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Limits {
-    /// The shortest fetch interval this platform allows.
     pub min_fetch_interval: Duration,
 }
 
 struct WorkRecord {
     info: WorkInfo,
     timer: Option<JoinHandle<()>>,
-    // The firing that waited for a handler: held once, delivered by the next configure.
     pending: Option<TaskEvent>,
     generation: u64,
 }
@@ -43,15 +34,12 @@ struct State {
     config: Option<FetchConfig>,
     handler: Option<TaskHandler>,
     fetch_timer: Option<JoinHandle<()>>,
-    // The fetch arming a firing must still belong to; every arm and disarm moves it on.
     fetch_generation: u64,
     tasks: HashMap<String, TaskTimer>,
     works: HashMap<String, WorkRecord>,
-    // Each registration takes the next one; a firing for an older generation is stale.
     next_generation: u64,
 }
 
-/// A scheduled task's timer, with the arming a firing must still belong to.
 struct TaskTimer {
     timer: JoinHandle<()>,
     generation: u64,
@@ -68,14 +56,11 @@ impl Inner {
     }
 }
 
-/// The in-process engine: fetch and task timers on the calling thread's runtime, work
-/// records in one map. Every v0.1 platform bridge wraps this with its own [`Limits`].
 pub struct LocalBackend {
     inner: Arc<Inner>,
 }
 
 impl LocalBackend {
-    /// The engine with the platform's floor under the fetch interval.
     pub fn new(limits: Limits) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -103,15 +88,11 @@ impl Drop for LocalBackend {
     }
 }
 
-/// Which arming a fetch or task firing must still belong to.
 enum FireToken<'a> {
     Fetch(u64),
     Task { id: &'a str, generation: u64 },
 }
 
-/// Delivers one fetch or task event to the configured handler, outside the state lock —
-/// but only when this firing's arming is still the current one: an abort-immune in-flight
-/// firing of a retired timer resolves as a silent no-op.
 fn fire(inner: &Inner, token: FireToken<'_>, task_id: &str) {
     let handler = {
         let state = inner.lock();
@@ -136,9 +117,6 @@ fn fire(inner: &Inner, token: FireToken<'_>, task_id: &str) {
     }
 }
 
-/// The next deadline of a fixed-rate period: the chained one after the deadline just
-/// fired, skipping ticks already missed — handler latency never stretches the period,
-/// and missed ticks never burst.
 fn next_deadline(previous: Instant, interval: Duration) -> Instant {
     let now = Instant::now();
     let mut next = previous + interval;
@@ -193,23 +171,12 @@ async fn task_loop(
     }
 }
 
-/// What a work timer's firing came to.
 enum Firing {
-    /// The event went to the handler.
     Fired,
-    /// No handler is configured; the event is held in the record, at most one per work
-    /// item, for the next configure to deliver.
     Held,
-    /// The record is not this timer's any more: replaced, cancelled, stopped, or already
-    /// terminal. The firing delivers nothing and changes nothing.
     Stale,
 }
 
-/// Marks the work under `unique_name` running, then delivers its one event or holds it for
-/// the next configure — but only the record at this timer's own generation while it is
-/// still Scheduled. Anything else is a firing abort could not stop (in-flight past its
-/// sleep on a multithreaded runtime) for a registration that has moved on; it must not
-/// resurrect the record or deliver its event.
 fn run_work(
     inner: &Inner,
     unique_name: &str,
@@ -228,7 +195,6 @@ fn run_work(
         }
         match record.info.state {
             WorkState::Scheduled => {}
-            // An earlier tick of this timer already held its event; nothing new to hold.
             WorkState::Running => return Firing::Held,
             WorkState::Cancelled | WorkState::Succeeded | WorkState::Failed => {
                 return Firing::Stale;
@@ -257,8 +223,6 @@ fn run_work(
     Firing::Fired
 }
 
-/// Sets the work's state after its event, but only the record this timer just set running
-/// at its own generation: one a replacement re-armed is not this timer's to finish.
 fn settle_work(inner: &Inner, unique_name: &str, generation: u64, state_after: WorkState) {
     let mut state = inner.lock();
     if let Some(record) = state.works.get_mut(unique_name)
@@ -272,9 +236,6 @@ fn settle_work(inner: &Inner, unique_name: &str, generation: u64, state_after: W
     }
 }
 
-/// Finishes a held firing its configure just delivered — but only the record that held
-/// it, at its own generation: one a replacement re-armed during the delivery window is
-/// not this delivery's to settle.
 fn settle_held(inner: &Inner, unique_name: &str, generation: u64, is_periodic: bool) {
     let mut state = inner.lock();
     if let Some(record) = state.works.get_mut(unique_name)
@@ -302,7 +263,6 @@ async fn work_once(
 ) {
     tokio::time::sleep_until(first).await;
     match run_work(&inner, &unique_name, generation, &task_name, &input) {
-        // Held stays Running until the next configure delivers the event and finishes it.
         Firing::Held | Firing::Stale => {}
         Firing::Fired => settle_work(&inner, &unique_name, generation, WorkState::Succeeded),
     }
@@ -321,9 +281,7 @@ async fn work_loop(
     tokio::time::sleep_until(deadline).await;
     loop {
         match run_work(&inner, &unique_name, generation, &task_name, &input) {
-            // Stale: the registration moved on; this timer stops firing.
             Firing::Stale => return,
-            // Held keeps its period: the loop sleeps on, later ticks hold nothing new.
             Firing::Held => {}
             Firing::Fired => settle_work(&inner, &unique_name, generation, WorkState::Scheduled),
         }
@@ -344,11 +302,8 @@ impl Backend for LocalBackend {
     ) -> BackendFuture<'_, Result<Status, BackgroundError>> {
         let inner = self.inner.clone();
         Box::pin(async move {
-            // Work that fired before any handler existed holds its event; this configure
-            // delivers what it held, outside the lock.
             let held: Vec<(String, TaskEvent, bool, u64)> = {
                 let mut state = inner.lock();
-                // The platform's floor applies under the configured interval.
                 let mut config = config;
                 if config.minimum_fetch_interval < inner.limits.min_fetch_interval {
                     config.minimum_fetch_interval = inner.limits.min_fetch_interval;
@@ -380,8 +335,6 @@ impl Backend for LocalBackend {
     fn start(&self) -> BackendFuture<'_, Result<Status, BackgroundError>> {
         let inner = self.inner.clone();
         Box::pin(async move {
-            // Timers need a tokio driver on this thread; without one, arming is a coded
-            // failure rather than a panic.
             let handle = runtime_handle()?;
             let mut state = inner.lock();
             let interval = match state.config {
@@ -394,8 +347,6 @@ impl Backend for LocalBackend {
             let generation = state.next_generation;
             state.next_generation += 1;
             state.fetch_generation = generation;
-            // The first wait anchors here, at the arming call: a clock that moves before
-            // the task's first poll must not stretch it.
             let first = Instant::now() + interval;
             state.fetch_timer =
                 Some(handle.spawn(fetch_loop(inner.clone(), generation, first, interval)));
@@ -412,7 +363,6 @@ impl Backend for LocalBackend {
                 let mut stopped = false;
                 if let Some(timer) = state.fetch_timer.take() {
                     timer.abort();
-                    // A disarm retires the token too, so an in-flight firing cannot land.
                     state.fetch_generation = state.next_generation;
                     state.next_generation += 1;
                     stopped = true;
@@ -422,8 +372,6 @@ impl Backend for LocalBackend {
                     stopped = true;
                 }
                 for record in state.works.values_mut() {
-                    // Live work stops like cancel() stops it: timer aborted, record
-                    // cancelled, any held event dropped. Terminal records keep their state.
                     if matches!(record.info.state, WorkState::Scheduled | WorkState::Running) {
                         if let Some(timer) = record.timer.take() {
                             timer.abort();
@@ -464,7 +412,6 @@ impl Backend for LocalBackend {
             }
             let generation = state.next_generation;
             state.next_generation += 1;
-            // The first wait anchors at this call, not at the task's first poll.
             let first = Instant::now() + delay;
             let timer = if periodic {
                 handle.spawn(task_loop(
@@ -506,7 +453,6 @@ impl Backend for LocalBackend {
                 backoff_policy_delay: _,
                 tag,
             } = request;
-            // An absent policy keeps the existing work, workmanager's own default.
             let keep = match kind {
                 WorkKind::OneOff => {
                     matches!(existing_work_policy, None | Some(ExistingWorkPolicy::Keep))
@@ -529,8 +475,6 @@ impl Backend for LocalBackend {
                 timer.abort();
             }
             let is_periodic = matches!(kind, WorkKind::Periodic);
-            // The new registration's generation: an older timer's in-flight firing on it
-            // is stale, however the old timer was retired.
             let generation = state.next_generation;
             state.next_generation += 1;
             let mut record = WorkRecord {
@@ -546,10 +490,8 @@ impl Backend for LocalBackend {
                 generation,
             };
             let delay = initial_delay.unwrap_or(Duration::ZERO);
-            // The first wait anchors at this call, not at the task's first poll.
             let first = Instant::now() + delay;
             record.timer = Some(if is_periodic {
-                // A period work's unset frequency is workmanager's own 15-minute minimum.
                 let frequency = frequency.unwrap_or(Duration::from_secs(15 * 60));
                 handle.spawn(work_loop(
                     inner.clone(),
@@ -634,7 +576,6 @@ impl Backend for LocalBackend {
     }
 }
 
-/// The runtime timers spawn on. There being none is the one way arming fails.
 fn runtime_handle() -> Result<Handle, BackgroundError> {
     Handle::try_current().map_err(|_| BackgroundError::new(ErrorKind::NotAvailable))
 }
@@ -649,8 +590,6 @@ mod tests {
 
     const MINUTE: Duration = Duration::from_secs(60);
 
-    /// Configures `backend` with the default 15-minute fetch and hands it a recording
-    /// handler; the recorder it returns is where the test reads the events from.
     async fn configured(backend: &LocalBackend) -> Arc<Mutex<Vec<TaskEvent>>> {
         let (events, handler) = recording();
         backend
@@ -721,7 +660,6 @@ mod tests {
         assert_eq!(backend.start().await, Ok(Status::Available));
         settle().await;
 
-        // The first event waits a full interval, and a partial one is not enough.
         tokio::time::advance(14 * MINUTE).await;
         settle().await;
         assert_eq!(count(&events), 0);
@@ -748,7 +686,7 @@ mod tests {
         });
         let (events, handler) = recording();
         let config = FetchConfig {
-            required_network_type: NetworkType::Unmetered, // 15-minute interval kept
+            required_network_type: NetworkType::Unmetered,
             ..FetchConfig::default()
         };
         backend.configure(config, handler).await.unwrap();
@@ -794,7 +732,7 @@ mod tests {
 
         tokio::time::advance(3 * MINUTE).await;
         settle().await;
-        assert_eq!(count(&events), 3); // "hourly" twice, "once" once
+        assert_eq!(count(&events), 3);
         let ids: Vec<String> = {
             let events = events.lock().unwrap();
             events[1..]
@@ -804,8 +742,6 @@ mod tests {
         };
         assert_eq!(ids, ["hourly", "once"]);
 
-        // "once" never fires again; "hourly" keeps firing once per period. A paused clock
-        // jumps whole periods at once, so each advance yields exactly one firing.
         for _ in 0..15 {
             tokio::time::advance(2 * MINUTE).await;
             settle().await;
@@ -879,7 +815,6 @@ mod tests {
             .unwrap();
         settle().await;
 
-        // Scheduled until its delay passes.
         let before = backend.work_info("sync-work").await.unwrap().unwrap();
         assert_eq!(before.state, WorkState::Scheduled);
         assert!(!before.is_periodic);
@@ -913,11 +848,11 @@ mod tests {
             .unwrap();
         settle().await;
 
-        tokio::time::advance(MINUTE).await; // the initial delay
+        tokio::time::advance(MINUTE).await;
         settle().await;
         assert_eq!(count(&events), 1);
         let running = backend.work_info("sync-work").await.unwrap().unwrap();
-        assert_eq!(running.state, WorkState::Scheduled); // back to scheduled after its event
+        assert_eq!(running.state, WorkState::Scheduled);
         assert!(running.is_periodic);
         assert_eq!(backend.is_scheduled("sync-work").await, Ok(true));
 
@@ -955,7 +890,6 @@ mod tests {
         assert_eq!(count(&events), 1);
         assert_eq!(events.lock().unwrap()[0].task_id, "first");
 
-        // After the first succeeded, Keep registers the new one.
         let again = WorkRequest {
             existing_work_policy: Some(ExistingWorkPolicy::Keep),
             task_name: "third".to_owned(),
@@ -968,7 +902,6 @@ mod tests {
         assert_eq!(count(&events), 2);
         assert_eq!(events.lock().unwrap()[1].task_id, "third");
 
-        // Replace swaps an active record for the new one.
         backend
             .register(one_off_work("other-work", "old", 5 * MINUTE, Vec::new()))
             .await
@@ -1011,8 +944,6 @@ mod tests {
         };
         backend.register(update).await.unwrap();
         settle().await;
-        // The replaced record starts its own delay from the new registration; the old
-        // timer is gone, so only the new one fires.
         tokio::time::advance(MINUTE).await;
         settle().await;
         assert_eq!(count(&events), 2);
@@ -1064,7 +995,6 @@ mod tests {
             WorkState::Cancelled
         );
 
-        // A cancelled record answers queries and never fires.
         assert_eq!(backend.work_info("missing").await.unwrap(), None);
         tokio::time::advance(30 * MINUTE).await;
         settle().await;
@@ -1083,7 +1013,7 @@ mod tests {
             .register(one_off_work("done", "sync", Duration::ZERO, Vec::new()))
             .await
             .unwrap();
-        settle().await; // "done" runs at once
+        settle().await;
 
         assert_eq!(backend.stop(None).await, Ok(true));
         assert_eq!(
@@ -1098,7 +1028,7 @@ mod tests {
 
         tokio::time::advance(30 * MINUTE).await;
         settle().await;
-        assert_eq!(count(&events), 1); // only "done" ever fired
+        assert_eq!(count(&events), 1);
         assert_eq!(backend.stop(None).await, Ok(false));
     }
 
@@ -1118,7 +1048,6 @@ mod tests {
         tokio::time::advance(MINUTE).await;
         settle().await;
 
-        // No handler yet: the event is held, not dropped, and the work is mid-flight.
         assert_eq!(
             backend.work_info("sync-work").await.unwrap().unwrap().state,
             WorkState::Running
@@ -1151,11 +1080,11 @@ mod tests {
             .await
             .unwrap();
         settle().await;
-        tokio::time::advance(MINUTE).await; // the initial delay
+        tokio::time::advance(MINUTE).await;
         settle().await;
         assert_eq!(
             backend.work_info("sync-work").await.unwrap().unwrap().state,
-            WorkState::Running // its event is held
+            WorkState::Running
         );
 
         let (events, handler) = recording();
@@ -1170,7 +1099,6 @@ mod tests {
             WorkState::Scheduled
         );
 
-        // The timer kept its period; the next firing goes straight to the handler.
         tokio::time::advance(2 * MINUTE).await;
         settle().await;
         assert_eq!(count(&events), 2);
@@ -1212,7 +1140,7 @@ mod tests {
             .iter()
             .map(|event| event.task_id.clone())
             .collect();
-        assert_eq!(ids, ["new"]); // the old period never fired
+        assert_eq!(ids, ["new"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1223,8 +1151,6 @@ mod tests {
         backend.finish("").await.unwrap();
     }
 
-    // A timer's deadline anchors at the arming call, not at its task's first poll: the
-    // clock may jump before a busy runtime polls a freshly armed task.
     #[tokio::test(start_paused = true)]
     async fn the_first_fetch_wait_is_anchored_to_start() {
         let backend = LocalBackend::new(Limits::default());
@@ -1277,9 +1203,6 @@ mod tests {
         assert_eq!(events.lock().unwrap()[0].task_id, "sync");
     }
 
-    // The race these two tests guard is unreachable on a paused current-thread runtime:
-    // abort is synchronous there. They drive the firing path an abort-immune in-flight
-    // timer would take on a multithreaded runtime, straight at run_work and settle_work.
     #[tokio::test(start_paused = true)]
     async fn an_in_flight_firing_of_a_replaced_work_is_a_stale_no_op() {
         let backend = LocalBackend::new(Limits::default());
@@ -1303,8 +1226,6 @@ mod tests {
         backend.register(replaced).await.unwrap();
         settle().await;
 
-        // The old generation's firing, driven directly: it must not fire the old payload
-        // into the replacement's record or touch its state.
         let firing = run_work(&backend.inner, "sync-work", 0, "old", &old_input);
         assert!(matches!(firing, Firing::Stale));
         assert_eq!(count(&events), 0);
@@ -1312,8 +1233,6 @@ mod tests {
         assert_eq!(info.state, WorkState::Scheduled);
         assert_eq!(info.task_name, Some("fresh".to_owned()));
 
-        // The replacement's firing is live; the old generation's settle must not finish
-        // it, and its own settle does.
         let firing = run_work(&backend.inner, "sync-work", 1, "fresh", &fresh_input);
         assert!(matches!(firing, Firing::Fired));
         assert_eq!(count(&events), 1);
@@ -1328,7 +1247,6 @@ mod tests {
             WorkState::Succeeded
         );
 
-        // Disarmed, the work never fires again.
         backend
             .cancel(CancelBy::UniqueName("sync-work".to_owned()))
             .await
@@ -1353,7 +1271,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The cancelled record's in-flight firing must not resurrect it.
         let firing = run_work(&backend.inner, "sync-work", 0, "sync", &no_input);
         assert!(matches!(firing, Firing::Stale));
         assert_eq!(count(&events), 0);
@@ -1364,8 +1281,6 @@ mod tests {
         assert_eq!(backend.is_scheduled("sync-work").await, Ok(false));
     }
 
-    // Driven directly, as the delivery window's replacement race above is: configure hands
-    // the handler the held event before it re-locks to settle the record.
     #[tokio::test(start_paused = true)]
     async fn a_held_delivery_settles_only_the_record_that_held_it() {
         let backend = LocalBackend::new(Limits::default());
@@ -1376,13 +1291,10 @@ mod tests {
             .await
             .unwrap();
         settle().await;
-        // Mid-delivery: the old record is running and unsettled.
         assert!(matches!(
             run_work(&backend.inner, "w", 0, "old", &no_input),
             Firing::Fired
         ));
-        // The replacement is a periodic, already running its own firing; its policy is
-        // the periodic one.
         let replacement = WorkRequest {
             existing_periodic_work_policy: Some(ExistingPeriodicWorkPolicy::Replace),
             ..periodic_work("w", "new", Some(MINUTE))
@@ -1394,23 +1306,19 @@ mod tests {
             Firing::Fired
         ));
 
-        // The old delivery's one-off verdict must not settle the replacement's record.
         settle_held(&backend.inner, "w", 0, false);
         assert_eq!(
             backend.work_info("w").await.unwrap().unwrap().state,
             WorkState::Running
         );
-        // Its own periodic verdict does.
         settle_held(&backend.inner, "w", 1, true);
         assert_eq!(
             backend.work_info("w").await.unwrap().unwrap().state,
             WorkState::Scheduled
         );
-        assert_eq!(count(&events), 2); // both direct firings delivered
+        assert_eq!(count(&events), 2);
     }
 
-    // The superseded-timer races these guard are unreachable on a paused current-thread
-    // runtime (abort is synchronous); they drive the abort-immune firing path directly.
     #[tokio::test(start_paused = true)]
     async fn a_superseded_task_firing_delivers_nothing() {
         let backend = LocalBackend::new(Limits::default());
@@ -1422,7 +1330,7 @@ mod tests {
         };
         backend.schedule_task(config()).await.unwrap();
         settle().await;
-        backend.schedule_task(config()).await.unwrap(); // re-scheduling retires the first timer
+        backend.schedule_task(config()).await.unwrap();
         settle().await;
 
         fire(
@@ -1432,10 +1340,9 @@ mod tests {
                 generation: 0,
             },
             "t",
-        ); // the retired timer's in-flight firing
+        );
         assert_eq!(count(&events), 0);
 
-        // A stopped id is just as retired: its entry is gone.
         backend.stop(Some("t")).await.unwrap();
         fire(
             &backend.inner,
@@ -1454,7 +1361,7 @@ mod tests {
         let events = configured(&backend).await;
         backend.start().await.unwrap();
         settle().await;
-        backend.start().await.unwrap(); // a second start retires the first fetch timer
+        backend.start().await.unwrap();
         settle().await;
 
         fire(&backend.inner, FireToken::Fetch(0), FETCH_TASK_ID);
@@ -1463,13 +1370,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn missed_period_ticks_are_skipped_not_shifted() {
-        // A handler that ran past two chained deadlines: the next deadline is the first
-        // chained one still ahead, not now plus the interval.
-        tokio::time::advance(Duration::from_secs(150)).await; // now = 2.5 minutes in
-        let fired = Instant::now() - Duration::from_secs(90); // the deadline just fired
+        tokio::time::advance(Duration::from_secs(150)).await;
+        let fired = Instant::now() - Duration::from_secs(90);
         assert_eq!(
             next_deadline(fired, MINUTE),
-            Instant::now() + Duration::from_secs(30) // minute 3, not minute 3.5
+            Instant::now() + Duration::from_secs(30)
         );
     }
 

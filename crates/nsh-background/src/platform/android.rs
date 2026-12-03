@@ -1,6 +1,3 @@
-//! The Android bridge: the in-process engine under a 15-minute floor, WorkManager's own
-//! minimum for periodic work.
-
 use std::time::Duration;
 
 use crate::{
@@ -10,15 +7,9 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// The Android backend of v0.1: [`LocalBackend`] under WorkManager's own minimum for
-/// periodic work.
-///
-/// `force_alarm_manager`, `start_on_boot` and `stop_on_terminate` are accepted and stored
-/// only; there is no OS scheduler to hand them to yet (see `docs/parity.md`).
 pub(crate) struct NativeBackend(LocalBackend);
 
 impl NativeBackend {
-    /// The engine with WorkManager's 15-minute floor under the fetch interval.
     pub(crate) fn new() -> Self {
         Self(LocalBackend::new(Limits {
             min_fetch_interval: Duration::from_secs(15 * 60),

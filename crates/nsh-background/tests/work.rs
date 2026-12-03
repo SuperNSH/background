@@ -1,5 +1,3 @@
-//! The pinned work tests: registration, the policies, cancels, and what queries answer.
-
 use std::{
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -12,8 +10,6 @@ use nsh_background::{
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// The recorded events and a handler that records into them; one per configure. The
-/// Backend trait takes the handler as a TaskHandler, not a bare closure.
 fn recording() -> (Arc<Mutex<Vec<TaskEvent>>>, TaskHandler) {
     let events: Arc<Mutex<Vec<TaskEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
@@ -36,15 +32,12 @@ fn ids(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<String> {
         .collect()
 }
 
-/// Lets the timer tasks a paused clock woke run before the test counts their events.
 async fn settle() {
     for _ in 0..4 {
         tokio::task::yield_now().await;
     }
 }
 
-/// A manager over a configured engine: LocalBackend is not Clone, so the handler is
-/// installed through the Backend trait before the backend moves into the manager.
 async fn manager() -> (Workmanager, Arc<Mutex<Vec<TaskEvent>>>) {
     let backend = LocalBackend::new(Limits::default());
     let (events, handler) = recording();
@@ -59,8 +52,6 @@ async fn manager() -> (Workmanager, Arc<Mutex<Vec<TaskEvent>>>) {
 async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
     let backend = LocalBackend::new(Limits::default());
     let events: Arc<Mutex<Vec<TaskEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    // The handler reads the record mid-event; Running lasts only inside the handler call,
-    // so this is the one place a test can see it.
     let slot = Arc::new(OnceLock::<Workmanager>::new());
     let states: Arc<Mutex<Vec<WorkState>>> = Arc::new(Mutex::new(Vec::new()));
     let (handler_events, handler_slot, handler_states) =
@@ -79,7 +70,6 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
-    // set runs once, before any timer can fire, so it cannot find the slot taken.
     let _ = slot.set(work.clone());
 
     work.register_one_off_task(
@@ -93,7 +83,6 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
     )
     .unwrap();
 
-    // Scheduled until its delay passes.
     let before = work.get_work_info("sync-work").unwrap().unwrap();
     assert_eq!(before.state, WorkState::Scheduled);
     assert!(!before.is_periodic);
@@ -112,7 +101,6 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
     assert_eq!(after.state, WorkState::Succeeded);
     assert_eq!(work.is_scheduled_by_unique_name("sync-work"), Ok(false));
 
-    // A one-off never fires twice.
     tokio::time::advance(30 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 1);
@@ -122,7 +110,6 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
 async fn a_periodic_task_reschedules_and_reports_scheduled_between_runs() {
     let backend = LocalBackend::new(Limits::default());
     let events: Arc<Mutex<Vec<TaskEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    // is_scheduled read mid-event: Running counts as scheduled too.
     let slot = Arc::new(OnceLock::<Workmanager>::new());
     let scheduled: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
     let (handler_events, handler_slot, handler_scheduled) =
@@ -141,7 +128,6 @@ async fn a_periodic_task_reschedules_and_reports_scheduled_between_runs() {
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
-    // set runs once, before any timer can fire, so it cannot find the slot taken.
     let _ = slot.set(work.clone());
 
     work.register_periodic_task(
@@ -160,19 +146,16 @@ async fn a_periodic_task_reschedules_and_reports_scheduled_between_runs() {
     assert!(before.is_periodic);
     assert_eq!(work.is_scheduled_by_unique_name("sync-work"), Ok(true));
 
-    // The first firing waits out the initial delay.
     tokio::time::advance(2 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 1);
     assert_eq!(events.lock().unwrap()[0].task_id, "sync");
     assert_eq!(*scheduled.lock().unwrap(), [true]);
 
-    // Between runs the record is Scheduled again, and still scheduled to queries.
     let between = work.get_work_info("sync-work").unwrap().unwrap();
     assert_eq!(between.state, WorkState::Scheduled);
     assert_eq!(work.is_scheduled_by_unique_name("sync-work"), Ok(true));
 
-    // The frequency repeats.
     tokio::time::advance(5 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 2);
@@ -205,7 +188,6 @@ async fn keep_ignores_a_duplicate_and_replace_replaces_it() {
     )
     .unwrap();
 
-    // Keep leaves the first task: had it taken over, "second" would fire at minute one.
     tokio::time::advance(MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 0);
@@ -224,7 +206,6 @@ async fn keep_ignores_a_duplicate_and_replace_replaces_it() {
         },
     )
     .unwrap();
-    // Replace takes the name at once: the record names the new task while it waits.
     assert_eq!(
         work.get_work_info("sync-work").unwrap().unwrap().task_name,
         Some("third".to_owned())
@@ -233,7 +214,6 @@ async fn keep_ignores_a_duplicate_and_replace_replaces_it() {
     tokio::time::advance(2 * MINUTE).await;
     settle().await;
     assert_eq!(ids(&events), ["third"]);
-    // Neither the replaced original nor the ignored duplicate ever fires.
     tokio::time::advance(10 * MINUTE).await;
     settle().await;
     assert_eq!(ids(&events), ["third"]);
@@ -258,7 +238,6 @@ async fn cancel_by_unique_name_tag_and_all_cancel_exactly_their_set() {
     work.register_one_off_task("sync-b", "sync", options(None))
         .unwrap();
 
-    // By unique name: exactly that one.
     work.cancel_by_unique_name("sync-a").unwrap();
     assert_eq!(
         work.get_work_info("sync-a").unwrap().unwrap().state,
@@ -272,7 +251,6 @@ async fn cancel_by_unique_name_tag_and_all_cancel_exactly_their_set() {
         );
     }
 
-    // By tag: exactly the tagged one.
     work.cancel_by_tag("maintenance").unwrap();
     assert_eq!(
         work.get_work_info("cleanup").unwrap().unwrap().state,
@@ -283,14 +261,12 @@ async fn cancel_by_unique_name_tag_and_all_cancel_exactly_their_set() {
         WorkState::Scheduled
     );
 
-    // All: whatever is left.
     work.cancel_all().unwrap();
     assert_eq!(
         work.get_work_info("sync-b").unwrap().unwrap().state,
         WorkState::Cancelled
     );
 
-    // A cancelled record never fires.
     tokio::time::advance(60 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 0);
@@ -334,7 +310,6 @@ async fn recorded_options_are_kept_but_change_nothing_yet() {
         ..OneOffOptions::default()
     };
 
-    // The fake keeps the options on the recorded request, exactly as given.
     let fake = FakeBackend::new();
     Workmanager::with_backend(fake.clone())
         .register_one_off_task("sync-work", "sync", kept())
@@ -347,7 +322,6 @@ async fn recorded_options_are_kept_but_change_nothing_yet() {
     assert_eq!(request.tag, expected.tag);
     assert_eq!(fake.registers(), 1);
 
-    // The engine's timing ignores them: the work runs exactly at its delay anyway.
     let (work, events) = manager().await;
     work.register_one_off_task("sync-work", "sync", kept())
         .unwrap();

@@ -1,6 +1,3 @@
-//! The Windows bridge: the local engine under default limits, because a desktop app owns its
-//! background threads. A WinRT `BackgroundTaskBuilder` bridge is pending.
-
 use crate::{
     backend::{Backend, BackendFuture, CancelBy, TaskHandler, WorkRequest},
     error::BackgroundError,
@@ -8,14 +5,11 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// The Windows backend of v0.1: every call delegates to a [`LocalBackend`] with no interval
-/// floor. A WinRT `BackgroundTaskBuilder` bridge is pending.
 pub(crate) struct NativeBackend {
     inner: LocalBackend,
 }
 
 impl NativeBackend {
-    /// The backend with no floor under the fetch interval: the app owns its threads.
     pub(crate) fn new() -> Self {
         Self {
             inner: LocalBackend::new(Limits::default()),

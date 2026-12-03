@@ -1,6 +1,3 @@
-//! The Linux bridge: the local engine under default limits. Linux has no app-level OS
-//! scheduling API, so the engine is the whole bridge and the app owns its desktop threads.
-
 use crate::{
     backend::{Backend, BackendFuture, CancelBy, TaskHandler, WorkRequest},
     error::BackgroundError,
@@ -8,14 +5,11 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// The Linux backend of v0.1: every call delegates to a [`LocalBackend`] with no interval
-/// floor.
 pub(crate) struct NativeBackend {
     inner: LocalBackend,
 }
 
 impl NativeBackend {
-    /// The backend with no floor under the fetch interval: the app owns its threads.
     pub(crate) fn new() -> Self {
         Self {
             inner: LocalBackend::new(Limits::default()),

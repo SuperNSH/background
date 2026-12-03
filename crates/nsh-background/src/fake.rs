@@ -1,6 +1,3 @@
-//! A backend with scripted answers. Tests use it, and so can an app that runs without a
-//! scheduler.
-
 use std::{
     future::ready,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -12,8 +9,6 @@ use crate::{
     options::{FetchConfig, Status, TaskConfig, WorkInfo},
 };
 
-/// A backend whose answers a test sets, whose events a test emits, and whose calls a test
-/// counts. Clones share one state.
 #[derive(Clone)]
 pub struct FakeBackend {
     state: Arc<Mutex<FakeState>>,
@@ -42,14 +37,12 @@ struct FakeState {
 }
 
 impl Default for FakeBackend {
-    /// A backend that answers available and refuses nothing.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl FakeBackend {
-    /// A backend that answers available and refuses nothing.
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(FakeState {
@@ -80,87 +73,70 @@ impl FakeBackend {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sets what `status` answers.
     pub fn set_status(&self, status: Status) {
         self.lock().status = status;
     }
 
-    /// Makes `configure` fail with this error, or clears the failure with `None`.
     pub fn set_configure_error(&self, error: Option<BackgroundError>) {
         self.lock().configure_error = error;
     }
 
-    /// Makes `start` fail with this error, or clears the failure with `None`.
     pub fn set_start_error(&self, error: Option<BackgroundError>) {
         self.lock().start_error = error;
     }
 
-    /// Sets what `stop` answers.
     pub fn set_stop_answer(&self, answer: bool) {
         self.lock().stop_answer = answer;
     }
 
-    /// Sets what `schedule_task` answers.
     pub fn set_schedule_answer(&self, answer: bool) {
         self.lock().schedule_answer = answer;
     }
 
-    /// Makes `register` fail with this error, or clears the failure with `None`.
     pub fn set_register_error(&self, error: Option<BackgroundError>) {
         self.lock().register_error = error;
     }
 
-    /// Sets what `is_scheduled` answers.
     pub fn set_is_scheduled(&self, answer: bool) {
         self.lock().is_scheduled = answer;
     }
 
-    /// Sets what `work_info` answers.
     pub fn set_work_info(&self, info: Option<WorkInfo>) {
         self.lock().work_info = info;
     }
 
-    /// Makes `cancel` fail with this error, or clears the failure with `None`.
     pub fn set_cancel_error(&self, error: Option<BackgroundError>) {
         self.lock().cancel_error = error;
     }
 
-    /// How many times `configure` ran.
     pub fn configures(&self) -> usize {
         self.lock().configures
     }
 
-    /// How many times `start` ran.
     pub fn starts(&self) -> usize {
         self.lock().starts
     }
 
-    /// How many times `stop` ran.
     pub fn stops(&self) -> usize {
         self.lock().stops
     }
 
-    /// How many times `schedule_task` ran.
     pub fn schedules(&self) -> usize {
         self.lock().schedules
     }
 
-    /// How many times `finish` ran.
     pub fn finishes(&self) -> usize {
         self.lock().finishes
     }
 
-    /// How many times `register` ran.
     pub fn registers(&self) -> usize {
         self.lock().registers
     }
 
-    /// How many times `cancel` ran.
     pub fn cancels(&self) -> usize {
         self.lock().cancels
     }
 
-    /// Emits an event to the configured handler, as a platform timer would.
     pub fn emit(&self, task_id: impl Into<String>, timed_out: bool, input: crate::options::Input) {
         let handler = self.lock().handler.clone();
         if let Some(handler) = handler {
@@ -172,17 +148,14 @@ impl FakeBackend {
         }
     }
 
-    /// Whether a handler is configured.
     pub fn has_handler(&self) -> bool {
         self.lock().handler.is_some()
     }
 
-    /// The config the last `configure` stored.
     pub fn last_config(&self) -> Option<FetchConfig> {
         self.lock().last_config
     }
 
-    /// The work request the last `register` stored.
     pub fn last_request(&self) -> Option<WorkRequest> {
         self.lock().last_request.clone()
     }
