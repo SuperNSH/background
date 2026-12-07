@@ -130,7 +130,7 @@ Limits:
 
 - **The engine lives with the process.** Work stops when the app terminates. BGTaskScheduler, WorkManager and Windows `BackgroundTaskBuilder` are pending per-platform integration; until then nothing survives the process.
 - **The OS owns timing on a device.** The apple and android floors are 15 minutes for the fetch interval; a shorter configured fetch interval is lifted to the floor. Periodic work keeps its registered frequency, because the in-process engine does not apply the floor to it yet. Desktop has no floor. OS schedulers may still delay or skip work.
-- **Web is unsupported.** `status` answers `restricted`, `configure`, `start` and `scheduleTask` reject with `ERR_BACKGROUND_NOT_AVAILABLE`, `stop` answers `false`, and the query calls answer plainly. The web has no background scheduler a library can use.
+- **Web is unsupported.** `status` answers `restricted`; `configure` and work registration reject with `ERR_BACKGROUND_NOT_AVAILABLE`; `start` and `scheduleTask` answer `ERR_BACKGROUND_NOT_CONFIGURED` because configure never succeeds; `stop` answers `false`, and the query calls answer plainly. The web has no background scheduler a library can use.
 - **Constraints and backoff are recorded, not enforced.** `Constraints`, `backoffPolicy`, `flexIntervalMs` and the Android- and iOS-only config fields are kept on the request while the in-process engine ignores them. `docs/parity.md` marks each row.
 
 ## Layout

@@ -25,7 +25,8 @@ The web is an unsupported target. It answers the same table instead of pretendin
 | Operation | Answer |
 |---|---|
 | `status` | Restricted |
-| `configure`, `start`, `schedule_task`, `register` | `ERR_BACKGROUND_NOT_AVAILABLE` |
+| `configure`, `register` | `ERR_BACKGROUND_NOT_AVAILABLE` |
+| `start`, `schedule_task` | `ERR_BACKGROUND_NOT_CONFIGURED`, because `configure` never succeeds |
 | `stop` | `Ok(false)` |
 | `finish`, `is_scheduled`, `work_info`, `cancel` | answer plainly |
 
@@ -94,7 +95,7 @@ One row per test in the pinned inventory; rows 1-18 keep its numbering. Rust int
 | 15 | Each of the four kinds answers its exact code and a non-empty message, and `with_status` round-trips | `errors.rs` `every_kind_has_its_code_and_a_message` | `errors.test.ts`: the four codes each carry Rust's message |
 | 16 | An empty or whitespace id is refused with `ERR_BACKGROUND_INVALID_ARGUMENT` before the backend is touched; its counters stay zero | `errors.rs` `empty_or_whitespace_ids_are_refused_without_touching_the_backend` | `fetch.test.ts`: invalid args reject INVALID_ARGUMENT with the backend counters at zero; `workmanager.test.ts`: `registerOneOffTask`/`registerPeriodicTask` validate names |
 | 17 | `start`/`schedule_task` before `configure` answer `ERR_BACKGROUND_NOT_CONFIGURED`; `status`, `stop` and `finish` still resolve | `errors.rs` `start_before_configure_is_refused` | `fetch.test.ts`: start/scheduleTask before configure reject NOT_CONFIGURED |
-| 18 | The unsupported semantics answer plainly and fail coded: status Restricted; `configure`/`start`/`schedule_task`/`register` fail `ERR_BACKGROUND_NOT_AVAILABLE`; `stop` answers `Ok(false)`; `finish`/`is_scheduled`/`work_info`/`cancel` answer plainly. The crate's own `UnsupportedBackend` is line-audited against this same table, and on `wasm32` targets it is the table | `errors.rs` `the_unsupported_semantics_answer_plainly_and_fail_coded` | none in the pinned set |
+| 18 | The unsupported semantics answer plainly and fail coded: status Restricted; `configure` and `register` fail `ERR_BACKGROUND_NOT_AVAILABLE`; `start`/`schedule_task` fail `ERR_BACKGROUND_NOT_CONFIGURED` because configure never succeeds; `stop` answers `Ok(false)`; `finish`/`is_scheduled`/`work_info`/`cancel` answer plainly. The crate's own `UnsupportedBackend` is line-audited against this same table, and on `wasm32` targets it is the table | `errors.rs` `the_unsupported_semantics_answer_plainly_and_fail_coded` | none in the pinned set |
 | 19 | A `timedOut` event routes to `onTimeout`, and the default `onTimeout` finishes the task | none in the pinned set | `fetch.test.ts`: emit routes by `timedOut` to `onTimeout` (default finishes the task) or `onEvent` |
 | 20 | `asBackgroundError` keeps a known code, unwraps an `ERR_NSH_HOST_ERROR` rejection whose message starts `<CODE>: text`, and maps anything else to `ERR_BACKGROUND_BACKEND` | none; the unwrap is TypeScript-side | `errors.test.ts` |
 | 21 | The public constants keep the references' values: `STATUS_*` 0-2 and `NETWORK_TYPE_*` 0-4; `FETCH_TASK_ID` names the default fetch task | `fetch.rs` row 1: the event's `task_id` is `FETCH_TASK_ID` | `fetch.test.ts`: `STATUS_*`, `NETWORK_TYPE_*` and `FETCH_TASK_ID` match the references' values |
