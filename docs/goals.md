@@ -12,7 +12,7 @@ Two deliverables with one name and one behavior:
   - the references' constants: `STATUS_RESTRICTED` 0, `STATUS_DENIED` 1, `STATUS_AVAILABLE` 2, `NETWORK_TYPE_NONE` through `NETWORK_TYPE_CELLULAR` 0-4, and `FETCH_TASK_ID`, the id the default fetch task carries.
 - The TypeScript API in `tsx/`, the same surface in camelCase, tested through a `memoryBackend` so its tests run without any native backend.
 
-The layout follows SuperNSH/biometrics: one crate, one package, a `Backend` trait with a fake for tests, coded errors in the `ERR_` scheme, docs in `docs/`, and CI on GitHub Actions that compiles and tests everything — nothing builds on a developer machine. Which reference names are carried, accepted or left out is tracked row by row in [parity.md](parity.md).
+The layout follows SuperNSH/biometrics: one crate at the repository root, one TypeScript tree in `tsx/`, a `Backend` trait with a fake for tests, coded errors in the `ERR_` scheme, docs in `docs/`, and CI on GitHub Actions that compiles and tests everything — nothing builds on a developer machine. Which reference names are carried, accepted or left out is tracked row by row in [parity.md](parity.md).
 
 One in-process engine owns the scheduling behind the `Backend` trait:
 

@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use nsh_background::{BackgroundFetch, FetchConfig, OneOffOptions, Workmanager};
 use nsh_base::theme;
@@ -19,13 +22,18 @@ pub fn App() -> impl IntoElement {
 
 pub fn screen(fetch: BackgroundFetch, work: Workmanager) -> impl IntoElement {
     let status = signal("idle".to_owned());
+    let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     let queue = {
         let fetch = fetch.clone();
         let work = work.clone();
+        let events = Arc::clone(&events);
         move || {
+            let sink = Arc::clone(&events);
             let handler = move |event: nsh_background::TaskEvent| {
-                status.set(format!("{} ran", event.task_id));
+                sink.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(format!("{} ran", event.task_id));
             };
             if let Err(error) = fetch.configure(FetchConfig::default(), handler) {
                 status.set(error.code().to_owned());
@@ -36,9 +44,17 @@ pub fn screen(fetch: BackgroundFetch, work: Workmanager) -> impl IntoElement {
                 ..OneOffOptions::default()
             };
             match work.register_one_off_task("demo-work", "demo-task", options) {
-                Ok(()) => status.set("queued demo-work".to_owned()),
+                Ok(()) => status.set("queued demo-work; check in a moment".to_owned()),
                 Err(error) => status.set(error.code().to_owned()),
             }
+        }
+    };
+
+    let check = {
+        let events = Arc::clone(&events);
+        move || {
+            let last = events.lock().unwrap_or_else(PoisonError::into_inner).pop();
+            status.set(last.unwrap_or_else(|| "no event yet".to_owned()));
         }
     };
 
@@ -63,6 +79,14 @@ pub fn screen(fetch: BackgroundFetch, work: Workmanager) -> impl IntoElement {
                 .label("Queue a task")
                 .on_press(queue)
                 .child(text("Queue a task")),
+        )
+        .child(
+            view()
+                .test_id("check")
+                .role(AccessibilityRole::Button)
+                .label("Check for events")
+                .on_press(check)
+                .child(text("Check for events")),
         )
         .child(
             view()

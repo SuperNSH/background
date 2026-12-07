@@ -78,7 +78,7 @@ work.register_one_off_task(
 fetch.stop(None)?;
 ```
 
-A work event reaches the handler the last `configure` stored. Work registered before that waits until the next `configure`.
+A work event reaches the handler the last `configure` stored. Work registered before that waits until the next `configure`. The handler runs on the backend's thread, not the UI thread, so an app sends its result to the UI through a channel and reads it there; `examples/rust-app` shows that queue and a button that drains it.
 
 ## Install and use it in TSX
 

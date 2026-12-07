@@ -31,11 +31,12 @@ fn queues_a_task_and_shows_the_event() -> Result<(), String> {
     app.wait_for("idle")?;
 
     app.press("id:queue").map_err(|e| e.to_string())?;
-    app.wait_for("queued demo-work")?;
+    app.wait_for("queued demo-work; check in a moment")?;
     assert_eq!(backend.configures(), 1);
     assert_eq!(backend.registers(), 1);
 
     backend.emit("demo-work", false, Input::new());
+    app.press("id:check").map_err(|e| e.to_string())?;
     app.wait_for("demo-work ran")?;
 
     app.press("id:stop").map_err(|e| e.to_string())?;
