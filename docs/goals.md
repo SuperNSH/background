@@ -6,11 +6,11 @@ What `nsh-background` is being built to be, what CI must show for it to count, t
 
 Two deliverables with one name and one behavior:
 
-- The Rust crate `nsh-background` in `crates/nsh-background/`, giving NSH apps background-task scheduling with the API names and behavior of `flutter_background_fetch`, `react-native-background-fetch` and `flutter_workmanager`:
+- The Rust crate `nsh-background` in `src/`, giving NSH apps background-task scheduling with the API names and behavior of `flutter_background_fetch`, `react-native-background-fetch` and `flutter_workmanager`:
   - the fetch side: `configure` with `onEvent`/`onTimeout`, `start`, `stop` (all tasks or one id), `scheduleTask`, `finish`, `status`;
   - the work side: `registerOneOffTask`, `registerPeriodicTask`, `cancelByUniqueName`, `cancelByTag`, `cancelAll`, `isScheduledByUniqueName`, `getWorkInfo`;
   - the references' constants: `STATUS_RESTRICTED` 0, `STATUS_DENIED` 1, `STATUS_AVAILABLE` 2, `NETWORK_TYPE_NONE` through `NETWORK_TYPE_CELLULAR` 0-4, and `FETCH_TASK_ID`, the id the default fetch task carries.
-- The TypeScript package `nsh-background` in `packages/nsh-background/`, the same surface in camelCase, tested through a `memoryBackend` so its tests run without any native backend.
+- The TypeScript API in `tsx/`, the same surface in camelCase, tested through a `memoryBackend` so its tests run without any native backend.
 
 The layout follows SuperNSH/biometrics: one crate, one package, a `Backend` trait with a fake for tests, coded errors in the `ERR_` scheme, docs in `docs/`, and CI on GitHub Actions that compiles and tests everything — nothing builds on a developer machine. Which reference names are carried, accepted or left out is tracked row by row in [parity.md](parity.md).
 
@@ -31,13 +31,16 @@ The web is an unsupported target. It answers the same table instead of pretendin
 
 ## Acceptance criteria
 
-The five whole-tree gates pass in CI on `master`:
+The whole-tree gates pass in CI on `master`:
 
-1. `cargo fmt --all -- --check`
-2. `cargo clippy --all-targets -- -D warnings`
-3. `cargo test --all-targets`
-4. `nsh check packages/nsh-background`
-5. `nsh test packages/nsh-background`
+1. `cargo fmt --all -- --check` for the root and `examples/rust-app`
+2. `cargo clippy -p nsh-background --all-targets --all-features -- -D warnings`
+3. `cargo test -p nsh-background --all-features --no-fail-fast`
+4. `cargo clippy` and `cargo test` in `examples/rust-app`
+5. `scripts/publish-crates.sh verify` and `scripts/check-nsh-add.sh`
+6. `nsh check`, `nsh build` and `nsh test` in `examples/tsx-app`
+7. `nsh check` in `examples/demo`
+8. `nsh package` for `examples/demo` on the nine CI targets
 
 Behind the gates:
 
@@ -70,7 +73,7 @@ TypeScript:
 
 ## Edge cases
 
-One row per test in the pinned inventory; rows 1-18 keep its numbering. Rust integration tests live in `crates/nsh-background/tests/`: they import `nsh_background::*`, run on a tokio current-thread runtime with `tokio::time::pause()`/`advance` driving the timers, use `FakeBackend` for scripted paths and `LocalBackend::new(Limits)` for engine paths. TypeScript tests live in `packages/nsh-background/tests/` (`import { expect, test } from "nsh/test"`), driven through `memoryBackend`. A cell saying none means the inventory pins no test on that side for the case.
+One row per test in the pinned inventory; rows 1-18 keep its numbering. Rust integration tests live in `tests/`: they import `nsh_background::*`, run on a tokio current-thread runtime with `tokio::time::pause()`/`advance` driving the timers, use `FakeBackend` for scripted paths and `LocalBackend::new(Limits)` for engine paths. TypeScript tests live in `examples/tsx-app/tests/` (`import { expect, test } from "nsh/test"`), driven through `memoryBackend`. A cell saying none means the inventory pins no test on that side for the case.
 
 | # | Edge case | Rust | TypeScript |
 |---|---|---|---|
