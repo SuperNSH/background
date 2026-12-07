@@ -53,7 +53,7 @@ Same plugin, JS wrapper over the native module (`index.js`, `src/NativeBackgroun
 | `executeTask(handler, {onTaskStopped})` | Not carried, same plumbing. `BackgroundTaskStoppedHandler` and `StopReason` go with it: a task stopped by the platform is not a concept an in-process engine has. |
 | `Workmanager.iOSBackgroundTask` | Not carried. A magic `taskName` the iOS dispatcher receives; our handler gets real task ids, `FETCH_TASK_ID` for the fetch event. |
 | `registerOneOffTask(uniqueName, taskName, ...)` | Mirrored. `uniqueName`, `taskName`, `inputData`, `initialDelay`, `tag` and `existingWorkPolicy` are carried — `inputData` is an object of booleans, numbers and strings in Rust, TS and the native bridge (`NativeOneOffOptions.input` in `src/native.rs`, a `JsonValue`, whole numbers becoming integers; nested values are refused with `ERR_BACKGROUND_INVALID_ARGUMENT`) and comes back on the event the work fires. Tests: `input_data_keeps_booleans_numbers_and_strings`, `input_data_that_is_not_flat_is_refused`, `work_options_carry_their_input`, `an_event_reads_back_with_its_input_as_an_object`. `constraints` and the backoff arguments are accepted and recorded (rows below); `outOfQuotaPolicy`, `foregroundServiceConfig` and `expedited` are not carried (rows below). |
-| `registerPeriodicTask(uniqueName, taskName, ...)` | Mirrored, same carried set — `inputData` the same way through `NativePeriodicOptions.input`. `frequency` is clamped to the per-target floor (15 minutes on apple and android, none on windows and linux); `flexInterval` is accepted and recorded, no effect yet. |
+| `registerPeriodicTask(uniqueName, taskName, ...)` | Mirrored, same carried set — `inputData` the same way through `NativePeriodicOptions.input`. `frequency` defaults to 15 minutes when omitted and is otherwise used as given; it is not clamped to the per-target floor yet. `flexInterval` is accepted and recorded, no effect yet. |
 | `registerProcessingTask` | Not carried. An iOS `BGProcessingTaskRequest` wrapper; nothing drives it without the Apple scheduler integration. |
 | `registerHealthResearchTask` | Not carried. iOS 17+ `BGHealthResearchTaskRequest`; same reason. |
 | `registerContinuedProcessingTask` | Not carried. iOS 26+ `BGContinuedProcessingTaskRequest`; same reason. |
@@ -95,6 +95,7 @@ Every failure is one of these kinds. Codes and messages are stable.
 - The TypeScript classes are instances, not statics. Both fetch references expose statics; workmanager's Dart class is already an instance.
 - `stop` returns `bool` — RN's shape, not Dart's `int`.
 - `ExistingWorkPolicy::Append` behaves as `Replace` while the engine is in-process.
+- Periodic work frequency is not clamped to the per-target floor yet; only the fetch interval is.
 
 ## Verification
 
@@ -113,4 +114,5 @@ What can be verified where. CI compiles every platform file. The `cross-check` m
 
 - Native-to-TSX event delivery is by pull. NSH's `Callback` (`nsh-core/src/element/callback.rs`) is `Rc`-based and posts only from the engine thread, so it cannot be captured by the crate's `Send + Sync` handler; instead `configure` queues every event in the crate (`Events` in `native.rs`) and the TS backend (`tsx/rust.ts`) awaits `nextEvent` in a loop. A `stop` with no task id clears the queue and resolves the waiting read `null`, which ends the loop; the next `configure` or `start` begins a new one. Rust tests: `events_come_out_in_the_order_the_handler_got_them`, `a_read_waits_for_an_event_that_comes_later`, `a_stop_ends_the_waiting_read_and_clears_the_queue`, `the_configured_handler_queues_what_the_backend_fires`; TS: `examples/tsx-app/tests/rust.test.ts`. No test fires a real timer through the crate from TSX.
 - OS-level scheduling — BGTaskScheduler, WorkManager, Windows `BackgroundTaskBuilder` — is pending per-platform integration. While the process lives, the in-process engine is the behavior.
-- Web is an unsupported target and fails with the coded `NotAvailable` error.
+- Web is an unsupported target: `configure`, `start`, `scheduleTask` and work registration fail with `ERR_BACKGROUND_NOT_AVAILABLE`; `status` answers Restricted, `stop` answers `false`, and the query calls answer plainly.
+- The in-process engine never emits `timed_out: true`; `onTimeout` is reachable only through a backend that produces that event (the memory backend in the TSX tests). The reference timeout handler is registered but unused on native.
