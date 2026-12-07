@@ -11,7 +11,7 @@ import {
   STATUS_AVAILABLE,
   STATUS_DENIED,
   STATUS_RESTRICTED,
-} from "../src";
+} from "nsh-background";
 
 test("configure stores the handler, and a re-configure replaces it", async () => {
   const backend = memoryBackend();

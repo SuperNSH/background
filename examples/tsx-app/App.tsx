@@ -1,5 +1,6 @@
 import { effect, mount, signal, Text, View } from "nsh";
-import { asBackgroundError, BackgroundFetch, FETCH_TASK_ID, memoryBackend } from "./src";
+import { asBackgroundError, BackgroundFetch, FETCH_TASK_ID } from "nsh-background";
+import { memoryBackend } from "nsh-background/memory";
 
 const backend = memoryBackend();
 const fetcher = new BackgroundFetch({ backend });

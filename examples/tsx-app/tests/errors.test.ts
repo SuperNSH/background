@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { asBackgroundError, BackgroundError, type BackgroundErrorCode } from "../src";
+import { asBackgroundError, BackgroundError, type BackgroundErrorCode } from "nsh-background";
 
 const MESSAGES: Record<BackgroundErrorCode, string> = {
   ERR_BACKGROUND_NOT_AVAILABLE: "Background execution is not available on this target.",

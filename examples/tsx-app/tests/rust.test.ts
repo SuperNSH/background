@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
-import { BackgroundFetch, Workmanager } from "../src";
-import { rustBackend } from "../src/rust";
+import { BackgroundFetch, Workmanager } from "nsh-background";
+import { rustBackend } from "nsh-background/rust";
 
 test("the crate takes work with input data and stops without leaving a read waiting", async () => {
   const backend = rustBackend();

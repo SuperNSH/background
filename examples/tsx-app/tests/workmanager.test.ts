@@ -5,7 +5,7 @@ import {
   type BackgroundBackend,
   type CancelBy,
   type WorkInfo,
-} from "../src";
+} from "nsh-background";
 
 test("registerOneOffTask and registerPeriodicTask validate names before the backend is touched", async () => {
   const backend = memoryBackend();

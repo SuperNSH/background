@@ -1,10 +1,27 @@
-[workspace]
-resolver = "3"
-members = ["crates/nsh-background"]
-
-[workspace.package]
+[package]
+name = "nsh-background"
+description = "Periodic and deferred work while the app is backgrounded, within OS limits."
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/SuperNSH/background"
 authors = ["hmziqrs"]
+readme = "README.md"
+keywords = ["nshm", "nsh", "background", "background-fetch", "workmanager"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+
+[workspace]
+exclude = ["examples"]
+resolver = "3"
+
+[lib]
+name = "nsh_background"
+path = "src/lib.rs"
+
+[dependencies]
+nsh-core = "0.8.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "time", "test-util"] }

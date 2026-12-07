@@ -1,0 +1,8 @@
+{
+  "nsh": ">=0.8.1",
+  "exports": {
+    "nsh-background": "tsx/index.ts",
+    "nsh-background/rust": "tsx/rust.ts",
+    "nsh-background/memory": "tsx/memory.ts"
+  }
+}

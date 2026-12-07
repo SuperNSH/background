@@ -1,8 +1,18 @@
 # nsh-background
 
-Periodic and deferred work while the app is backgrounded, within OS limits.
+Periodic and deferred work while an app is backgrounded, within OS limits, for [Native Shell](https://nsh.dev) apps in Rust and in TSX. The names follow Flutter's [`background_fetch`](https://pub.dev/packages/background_fetch) and [`workmanager`](https://pub.dev/packages/workmanager) and React Native's [`react-native-background-fetch`](https://github.com/transistorsoft/react-native-background-fetch), so an app that knows them knows this one.
 
-Part of the Native Shell (NSH) capability set. Same layout as the other SuperNSH repos: a Rust crate, docs in `docs/`, CI on GitHub Actions, and a web status page on GitHub Pages at https://supernsh.github.io/background/.
+What it does:
+
+- Runs the `background_fetch` API: `configure`, `start`, `stop`, `status`, `scheduleTask`, `finish`.
+- Runs workmanager's registration API: `registerOneOffTask`, `registerPeriodicTask`, `cancelByUniqueName`, `cancelByTag`, `cancelAll`, `isScheduledByUniqueName`, `getWorkInfo`.
+- Carries the references' constants: `STATUS_RESTRICTED` through `STATUS_AVAILABLE`, `NETWORK_TYPE_NONE` through `NETWORK_TYPE_CELLULAR`, and `FETCH_TASK_ID`.
+- Keeps work input as booleans, numbers and strings, and returns it on the event the work fires.
+- Reports failures with stable codes such as `ERR_BACKGROUND_NOT_CONFIGURED` or `ERR_BACKGROUND_INVALID_ARGUMENT`.
+
+The engine is in-process: tasks run on timers the app owns, with the platform's floors, while the process lives. Native OS schedulers are not integrated yet, and web is an unsupported target.
+
+`docs/parity.md` lists every reference name and what it does here. `docs/decisions.md` says why each choice was made.
 
 ## Install
 
@@ -12,36 +22,145 @@ In the app's directory:
 nsh add nsh-background
 ```
 
-Needs NSH 0.8.0 or later.
+Needs NSH 0.8.1 or later.
 
-TSX imports `nsh-background`.
+The TSX imports are `nsh-background`, `nsh-background/rust` and `nsh-background/memory`.
 
-## Status
+## Try the demo
 
-The crate and the package exist. `crates/nsh-background` holds the Rust core; `packages/nsh-background` holds the TypeScript API. Together they expose the parity set in [docs/parity.md](docs/parity.md): the background_fetch API (`configure`, `start`, `stop`, `status`, `scheduleTask`, `finish`) and workmanager's registration API, on one in-process engine.
+The demo in `examples/demo` queues a one-off task through `rustBackend()` and shows the event when it fires. Open it on the web at https://supernsh.github.io/background/ (the web is an unsupported target, so it reports a restricted scheduler), or download a build of the latest `master`:
 
-`.github/workflows/ci.yml` runs four jobs, on pushes to `master`, on pull requests, and on manual dispatch: `rust` (ubuntu-latest: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`); `package` (ubuntu-latest: packages the crate, builds it from the package and installs it with `nsh add` on NSH v0.8.0); `typescript` (ubuntu-latest: installs NSH v0.8.0 with its official installer, then `nsh check` and `nsh test` in `packages/nsh-background`); and `cross-check` (`cargo clippy --target <t> -- -D warnings` for `aarch64-apple-ios-sim` on macos-latest, and for `aarch64-linux-android`, `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu` on ubuntu-latest; all but wasm32 add `--all-targets`, so `tests/android.rs` and `tests/windows.rs` compile under their targets). Run https://github.com/SuperNSH/background/actions/runs/44381445909 (commit `test: correct the Android and Windows bridge assertions`) passed all six jobs: `rust`, `typescript` and the four `cross-check` entries. The two platform tests are compile-only; no runner executes them.
+| Platform | Download |
+|---|---|
+| macOS (Apple silicon) | [background-demo-macos-arm64.zip](https://github.com/SuperNSH/background/releases/latest/download/background-demo-macos-arm64.zip) |
+| macOS (Intel) | [background-demo-macos-x86_64.zip](https://github.com/SuperNSH/background/releases/latest/download/background-demo-macos-x86_64.zip) |
+| Linux x86_64 | [background-demo-linux-x86_64.tar.gz](https://github.com/SuperNSH/background/releases/latest/download/background-demo-linux-x86_64.tar.gz) |
+| Linux arm64 | [background-demo-linux-arm64.tar.gz](https://github.com/SuperNSH/background/releases/latest/download/background-demo-linux-arm64.tar.gz) |
+| Windows x86_64 | [background-demo-windows-x86_64.zip](https://github.com/SuperNSH/background/releases/latest/download/background-demo-windows-x86_64.zip) |
+| Windows arm64 | [background-demo-windows-arm64.zip](https://github.com/SuperNSH/background/releases/latest/download/background-demo-windows-arm64.zip) |
+| iOS simulator | [background-demo-ios-simulator.zip](https://github.com/SuperNSH/background/releases/latest/download/background-demo-ios-simulator.zip) |
+| Android (arm64) | [background-demo-android.apk](https://github.com/SuperNSH/background/releases/latest/download/background-demo-android.apk) |
+| Web (static site) | [background-demo-web.tar.gz](https://github.com/SuperNSH/background/releases/latest/download/background-demo-web.tar.gz) |
 
-The limits are stated in [docs/parity.md](docs/parity.md): the engine is in-process (OS schedulers pending), native-to-TSX events are delivered by pull (`nextEvent`), a path newer than the last CI run and unverified until CI runs it, and web is unsupported.
+- **macOS:** the app is signed ad hoc, not notarized, and needs macOS 14 or later. Clear the browser quarantine before opening it: `xattr -dr com.apple.quarantine <the unzipped .app>`.
+- **iOS simulator:** an arm64 simulator build, so it needs Xcode with an iOS simulator runtime on an Apple silicon Mac. Unzip and install it on a booted simulator with `xcrun simctl install booted <the unzipped .app>`, or drag the `.app` onto the simulator window.
 
-## Approach
+## Install and use it in Rust
 
-One `Backend` trait. The first backend is an in-process tokio-timer engine with per-target floors (15 minutes on apple and android, none on windows and linux). Native BGTaskScheduler, WorkManager and Windows `BackgroundTaskBuilder` land behind the same trait. Reasons in [docs/decisions.md](docs/decisions.md).
+Add the crate to `Cargo.toml`:
+
+```toml
+[dependencies]
+nsh-background = "0.1"
+```
+
+```rust
+use std::time::Duration;
+
+use nsh_background::{BackgroundFetch, FetchConfig, OneOffOptions, Workmanager};
+
+let fetch = BackgroundFetch::new();
+fetch.configure(FetchConfig::default(), |event| {
+    println!("{} fired", event.task_id);
+})?;
+fetch.start()?;
+
+let work = Workmanager::new();
+work.register_one_off_task(
+    "sync",
+    "sync-task",
+    OneOffOptions {
+        initial_delay: Some(Duration::from_secs(30)),
+        ..OneOffOptions::default()
+    },
+)?;
+
+fetch.stop(None)?;
+```
+
+A work event reaches the handler the last `configure` stored. Work registered before that waits until the next `configure`. The handler runs on the backend's thread, not the UI thread, so an app sends its result to the UI through a channel and reads it there; `examples/rust-app` shows that queue and a button that drains it.
+
+## Install and use it in TSX
+
+After `nsh add nsh-background`, import as below. From a local checkout instead, add a path dependency in the app's `nsh.json`:
+
+```json
+{
+  "name": "My app",
+  "id": "com.example.app",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "App.tsx",
+  "dependencies": {
+    "nsh-background": { "path": "path/to/background" }
+  }
+}
+```
+
+```tsx
+import { BackgroundFetch, Workmanager } from "nsh-background";
+import { rustBackend } from "nsh-background/rust";
+
+const backend = rustBackend();
+const fetch = new BackgroundFetch({ backend });
+const work = new Workmanager({ backend });
+
+await fetch.configure({ minimumFetchIntervalMinutes: 15 }, (taskId) => {
+  console.log(`${taskId} fired`);
+});
+await work.registerOneOffTask("sync", "sync-task", { initialDelayMs: 30_000 });
+
+const status = await fetch.status();
+await fetch.stop();
+```
+
+`examples/demo` is a complete app that queues one task through `rustBackend()`. `examples/tsx-app` holds the TSX example and `nsh test` suite, and `examples/rust-app` holds the Rust example and headless test.
+
+## Platforms
+
+| Platform | Engine | Status |
+|---|---|---|
+| iOS, macOS | in-process tokio timers, 15-minute fetch floor | Builds in CI |
+| Android | in-process tokio timers, 15-minute fetch floor | Builds in CI |
+| Windows | in-process tokio timers, no floor | Builds and tests in CI |
+| Linux | in-process tokio timers, no floor | Builds and tests in CI |
+| Web | none: `configure`, `start` and `scheduleTask` reject with `ERR_BACKGROUND_NOT_AVAILABLE` | Builds in CI; the demo reports a restricted scheduler |
+
+Limits:
+
+- **The engine lives with the process.** Work stops when the app terminates. BGTaskScheduler, WorkManager and Windows `BackgroundTaskBuilder` are pending per-platform integration; until then nothing survives the process.
+- **The OS owns timing on a device.** The apple and android floors are 15 minutes for the fetch and periodic work; a shorter configured interval is lifted to the floor. Desktop has no floor. OS schedulers may still delay or skip work.
+- **Web is unsupported.** `status` answers `restricted`, `configure`, `start` and `scheduleTask` reject with `ERR_BACKGROUND_NOT_AVAILABLE`, `stop` answers `false`, and the query calls answer plainly. The web has no background scheduler a library can use.
+- **Constraints and backoff are recorded, not enforced.** `Constraints`, `backoffPolicy`, `flexIntervalMs` and the Android- and iOS-only config fields are kept on the request while the in-process engine ignores them. `docs/parity.md` marks each row.
 
 ## Layout
 
-- `crates/nsh-background/`: the Rust crate.
-- `packages/nsh-background/`: the TypeScript package.
-- `docs/`: `brief.md` (research), `decisions.md` (decided record), `goals.md` (goals, acceptance, edge cases), `parity.md` (per-API status).
-- `site/`: static status page, published by `.github/workflows/pages.yml`.
-- `.refs/`: gitignored depth-1 clones of the reference repos (`flutter_background_fetch`, `react-native-background-fetch`, `flutter_workmanager`, `nsh`, `biometrics`). Read-only sources for the parity tables.
+- `src/`: the Rust crate and native module — API in `lib.rs`, `backend.rs`, `scheduler.rs`, `work.rs`, `local.rs`, `fake.rs`, `native.rs`, and platform bridges under `src/platform/`.
+- `tsx/`: the TypeScript API (`index.ts`, `fetch.ts`, `workmanager.ts`, `options.ts`, `errors.ts`, `backend.ts`, `rust.ts`, `memory.ts`).
+- `tests/`: Rust integration tests (`fetch.rs`, `work.rs`, `errors.rs`, `android.rs`, `windows.rs`).
+- `examples/demo/`: NSH demo app packaged for all nine targets.
+- `examples/tsx-app/`: TSX example and `nsh test` suite.
+- `examples/rust-app/`: Rust example and `nsh_testing::Headless` test.
+- `docs/`: `brief.md`, `goals.md`, `decisions.md`, `parity.md`.
 
-## Checks
+## What CI does, and what it does not
 
-Every compile and test runs in GitHub Actions. Nothing is built on a developer machine.
+CI runs on every push to `master` and on pull requests:
 
-## Licence
+- **Format**: `cargo fmt --all -- --check` for the root crate and `examples/rust-app`.
+- **Rust** on Linux, macOS and Windows: Clippy with `-D warnings` over all targets and the test suite for `nsh-background` and `examples/rust-app`.
+- **Package**: `scripts/publish-crates.sh verify` and `scripts/check-nsh-add.sh`, which installs the packaged `.crate` into a fresh TSX app with `nsh add --path` and checks all three exports.
+- **Cross-check** for iOS, the iOS simulator, Android, wasm and Windows: Clippy for each target, with `--all-targets` on the iOS, Android and Windows entries so `tests/android.rs` and `tests/windows.rs` compile there.
+- **TypeScript**: `nsh check`, `nsh build` with no warnings, and `nsh test` in `examples/tsx-app`, plus `nsh check` in `examples/demo`.
+- **Demo**, on `master` only (or manual dispatch with `demo: true`): NSH 0.8.1 is installed with its official installer, `examples/demo` is packaged for macOS, Linux and Windows (x86_64 and arm64), the iOS simulator, Android and web, and the `latest` release is replaced with those nine builds.
+- **Pages**, on `master` only: the demo's web build is deployed to GitHub Pages at https://supernsh.github.io/background/.
 
-MIT. See [LICENSE](LICENSE).
+CI does **not** run a native OS scheduler, because none is integrated. The platform tests are compile-only on Android and iOS; the Windows test runs on `windows-latest`. No real device, emulator or simulator runs the library.
 
-Repository: https://github.com/SuperNSH/background
+## Development
+
+Nothing builds on a developer's machine. Compile, test and package in CI, and read the results with `gh run`. `cargo fmt` is the only local command the repo expects.
+
+## License
+
+MIT, as in [LICENSE](LICENSE).
