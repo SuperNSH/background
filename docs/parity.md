@@ -99,7 +99,7 @@ Every failure is one of these kinds. Codes and messages are stable.
 
 ## Verification
 
-What can be verified where. CI compiles every platform file. The `cross-check` matrix cross-clippies `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-linux-android`, `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; `--all-targets` on the iOS, Android and Windows entries compiles their integration tests. The `rust` job compiles `linux.rs` natively and runs the suite on Linux, macOS and Windows.
+What can be verified where. CI compiles every platform file. The macOS `rust` job cross-clippies `aarch64-apple-ios` and `aarch64-apple-ios-sim`, and the `cross-check` matrix `aarch64-linux-android`, `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; `--all-targets` on the iOS, Android and Windows checks compiles their integration tests. The `rust` job compiles `linux.rs` natively and runs the suite on Linux, macOS and Windows.
 
 - `apple.rs` — compiled for both iOS targets; on macOS the `rust` job compiles and runs its unit test.
 - `windows.rs` — compiled by the `x86_64-pc-windows-gnu` cross-check and the `windows-latest` rust job.
