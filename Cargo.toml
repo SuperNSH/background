@@ -24,6 +24,7 @@ permissions = [
 application = [
     '<service android:name="dev.supernsh.nsh.background.JobBridge" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>',
     '<service android:name="dev.supernsh.nsh.background.ForegroundBridge" android:exported="false" android:foregroundServiceType="shortService|dataSync"/>',
+    '<receiver android:name="dev.supernsh.nsh.background.AlarmBridge" android:exported="false"/>',
 ]
 
 [package.metadata.nsh.features.data-sync.android]

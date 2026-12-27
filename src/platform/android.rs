@@ -132,7 +132,7 @@ fn schedule(job: &Planned, latency_ms: u64) -> Result<bool, BackgroundError> {
         env.call_static_method(
             &class,
             "schedule",
-            "(Landroid/content/Context;Ljava/lang/String;IJIZZZZZ)Z",
+            "(Landroid/content/Context;Ljava/lang/String;IJIZZZZZZ)Z",
             &[
                 JValue::Object(context),
                 JValue::Object(&key),
@@ -144,6 +144,7 @@ fn schedule(job: &Planned, latency_ms: u64) -> Result<bool, BackgroundError> {
                 JValue::Bool(requires_storage_not_low.into()),
                 JValue::Bool(requires_device_idle.into()),
                 JValue::Bool(job.reboot.into()),
+                JValue::Bool(job.alarm.into()),
             ],
         )?
         .z()
@@ -253,7 +254,10 @@ impl System for Jobs {
             .duration_since(UNIX_EPOCH)
             .map_or(0, crate::job::millis);
         for job in plan.iter().filter(|job| !running.contains(&job.key)) {
-            let wanted = format!("{} {:?} {}", job.due_ms, job.constraints, job.reboot);
+            let wanted = format!(
+                "{} {:?} {} {}",
+                job.due_ms, job.constraints, job.reboot, job.alarm
+            );
             if scheduled.get(&job.key) == Some(&wanted) {
                 continue;
             }

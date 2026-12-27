@@ -68,7 +68,7 @@ public final class JobBridge extends JobService {
 
     public static boolean schedule(Context context, String key, int id, long latencyMs, int network,
             boolean charging, boolean batteryNotLow, boolean storageNotLow, boolean idle,
-            boolean persisted) {
+            boolean persisted, boolean alarm) {
         PersistableBundle extras = new PersistableBundle();
         extras.putString(KEY, key);
         JobInfo.Builder job = new JobInfo.Builder(id, new ComponentName(context, JobBridge.class))
@@ -83,14 +83,28 @@ public final class JobBridge extends JobService {
             job.setRequiredNetworkType(network);
         }
         try {
-            return scheduler(context).schedule(job.build()) == JobScheduler.RESULT_SUCCESS;
+            if (scheduler(context).schedule(job.build()) != JobScheduler.RESULT_SUCCESS) {
+                return false;
+            }
+            if (alarm) {
+                AlarmBridge.set(context, key, id, latencyMs, network, charging, batteryNotLow,
+                        storageNotLow, idle, persisted);
+            } else {
+                AlarmBridge.cancel(context, id);
+            }
+            return true;
         } catch (RuntimeException error) {
             Log.e(TAG, "nsh-background: the job was refused", error);
             return false;
         }
     }
 
+    static boolean running(String key) {
+        return RUNNING.containsKey(key);
+    }
+
     public static void cancel(Context context, int id) {
+        AlarmBridge.cancel(context, id);
         scheduler(context).cancel(id);
     }
 
@@ -101,7 +115,7 @@ public final class JobBridge extends JobService {
             if (!job.getService().getClassName().equals(ours) || contains(kept, job.getId())) {
                 continue;
             }
-            scheduler.cancel(job.getId());
+            cancel(context, job.getId());
         }
     }
 

@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use nsh_background::{
-    BackgroundFetch, Constraints, ForegroundOptions, OneOffOptions, TaskResult, Workmanager,
+    BackgroundFetch, Constraints, FetchConfig, ForegroundOptions, OneOffOptions, TaskConfig,
+    TaskResult, Workmanager,
 };
 use nsh_base::theme;
 use nsh_core::element::desktop::window;
@@ -64,11 +65,21 @@ fn start() {
             ..after(120)
         },
     );
+    let fetch = BackgroundFetch::new();
+    let configured = fetch.configure(FetchConfig::default(), |_| {});
+    log::info!("E2E configure {configured:?}");
+    let alarm = fetch.schedule_task(TaskConfig {
+        task_id: "alarm".to_owned(),
+        delay: Duration::from_secs(600),
+        force_alarm_manager: true,
+        ..TaskConfig::default()
+    });
+    log::info!("E2E alarm {alarm:?}");
     let notice = ForegroundOptions {
         title: "e2e".to_owned(),
         ..ForegroundOptions::default()
     };
-    let started = BackgroundFetch::new().start_foreground(notice);
+    let started = fetch.start_foreground(notice);
     log::info!("E2E foreground {started:?}");
 }
 
