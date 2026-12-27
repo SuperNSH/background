@@ -14,7 +14,11 @@ fetch.status().then(
 );
 
 function configure(onEvent: (taskId: string) => void): Promise<void> {
-  return fetch.configure({ minimumFetchIntervalMinutes: 15 }, onEvent).then(() => undefined);
+  const finishing = (taskId: string) => {
+    onEvent(taskId);
+    void fetch.finish(taskId);
+  };
+  return fetch.configure({ minimumFetchIntervalMinutes: 15 }, finishing).then(() => undefined);
 }
 
 function queueWork() {

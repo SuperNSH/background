@@ -4,8 +4,8 @@ use std::{
 };
 
 use nsh_background::{
-    BackgroundFetch, FETCH_TASK_ID, FakeBackend, FetchConfig, Limits, LocalBackend, Status,
-    TaskConfig, TaskEvent,
+    BackgroundFetch, FETCH_TASK_ID, FakeBackend, FetchConfig, ForegroundOptions, Limits,
+    LocalBackend, Status, TaskConfig, TaskEvent, TaskResult,
 };
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -17,6 +17,21 @@ fn recording() -> (
     let events: Arc<Mutex<Vec<TaskEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
     (events, move |event| sink.lock().unwrap().push(event))
+}
+
+fn finishing(
+    fetch: &BackgroundFetch,
+) -> (
+    Arc<Mutex<Vec<TaskEvent>>>,
+    impl Fn(TaskEvent) + Send + Sync + 'static,
+) {
+    let (events, record) = recording();
+    let fetch = fetch.clone();
+    (events, move |event: TaskEvent| {
+        let id = event.task_id.clone();
+        record(event);
+        fetch.finish(&id).unwrap();
+    })
 }
 
 fn count(events: &Arc<Mutex<Vec<TaskEvent>>>) -> usize {
@@ -41,7 +56,7 @@ async fn settle() {
 #[tokio::test(start_paused = true)]
 async fn fetch_events_fire_once_per_interval_after_start() {
     let fetch = BackgroundFetch::with_backend(LocalBackend::new(Limits::default()));
-    let (events, handler) = recording();
+    let (events, handler) = finishing(&fetch);
     fetch.configure(FetchConfig::default(), handler).unwrap();
     fetch.start().unwrap();
     settle().await;
@@ -117,7 +132,7 @@ async fn stop_task_cancels_one_scheduled_task_only() {
 #[tokio::test(start_paused = true)]
 async fn a_task_fires_after_its_delay_and_a_periodic_repeats() {
     let fetch = BackgroundFetch::with_backend(LocalBackend::new(Limits::default()));
-    let (events, handler) = recording();
+    let (events, handler) = finishing(&fetch);
     fetch.configure(FetchConfig::default(), handler).unwrap();
     fetch
         .schedule_task(TaskConfig {
@@ -192,7 +207,7 @@ async fn the_fetch_interval_floors_to_the_platform_minimum() {
     let fetch = BackgroundFetch::with_backend(LocalBackend::new(Limits {
         min_fetch_interval: 15 * MINUTE,
     }));
-    let (events, handler) = recording();
+    let (events, handler) = finishing(&fetch);
     fetch
         .configure(
             FetchConfig {
@@ -225,4 +240,43 @@ fn a_status_query_answers_available_on_a_native_target() {
     let (_, handler) = recording();
     fetch.configure(FetchConfig::default(), handler).unwrap();
     assert_eq!(fetch.status(), Ok(Status::Available));
+}
+
+#[test]
+fn a_periodic_task_with_no_period_is_refused_without_touching_the_backend() {
+    let backend = FakeBackend::new();
+    let fetch = BackgroundFetch::with_backend(backend.clone());
+    fetch.configure(FetchConfig::default(), |_| {}).unwrap();
+    let error = fetch
+        .schedule_task(TaskConfig {
+            task_id: "spin".to_owned(),
+            periodic: true,
+            ..TaskConfig::default()
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "ERR_BACKGROUND_INVALID_ARGUMENT");
+    assert_eq!(backend.schedules(), 0);
+}
+
+#[test]
+fn the_fake_records_the_calls_that_only_the_system_can_honour() {
+    let backend = FakeBackend::new();
+    let fetch = BackgroundFetch::with_backend(backend.clone());
+    let blank = fetch.start_foreground(ForegroundOptions::default());
+    assert_eq!(blank.unwrap_err().code(), "ERR_BACKGROUND_INVALID_ARGUMENT");
+    let options = ForegroundOptions {
+        title: "Uploading".to_owned(),
+        ..ForegroundOptions::default()
+    };
+    fetch.start_foreground(options.clone()).unwrap();
+    assert_eq!(backend.foreground(), Some(options));
+    fetch.stop_foreground().unwrap();
+    assert_eq!(backend.foreground(), None);
+    fetch.remove_persistent().unwrap();
+    assert_eq!(backend.removals(), 1);
+    fetch.finish_with_result("sync", TaskResult::Retry).unwrap();
+    assert_eq!(backend.last_result(), Some(TaskResult::Retry));
+    assert!(!fetch.launched_in_background());
+    fetch.stay_open();
+    assert!(backend.stayed_open());
 }

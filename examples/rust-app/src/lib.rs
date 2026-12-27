@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use nsh_background::{BackgroundFetch, FetchConfig, OneOffOptions, Workmanager};
+use nsh_background::{BackgroundFetch, OneOffOptions, TaskResult, Workmanager};
 use nsh_base::theme;
 use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
@@ -11,6 +11,15 @@ use nsh_core::prelude::*;
 #[native_module("rust-app/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
+}
+
+nsh_background::headless!(headless);
+
+fn headless() {
+    let executed = Workmanager::new().execute(|_| TaskResult::Success);
+    if let Err(error) = executed {
+        log::error!("cannot take background work: {error}");
+    }
 }
 
 #[component]
@@ -25,7 +34,6 @@ pub fn screen(fetch: BackgroundFetch, work: Workmanager) -> impl IntoElement {
     let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     let queue = {
-        let fetch = fetch.clone();
         let work = work.clone();
         let events = Arc::clone(&events);
         move || {
@@ -34,8 +42,9 @@ pub fn screen(fetch: BackgroundFetch, work: Workmanager) -> impl IntoElement {
                 sink.lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(format!("{} ran", event.task_id));
+                TaskResult::Success
             };
-            if let Err(error) = fetch.configure(FetchConfig::default(), handler) {
+            if let Err(error) = work.execute(handler) {
                 status.set(error.code().to_owned());
                 return;
             }

@@ -4,18 +4,21 @@ use std::{
 };
 
 use nsh_background::{
-    Backend, FakeBackend, FetchConfig, InputValue, Limits, LocalBackend, OneOffOptions,
-    PeriodicOptions, TaskEvent, TaskHandler, WorkState, Workmanager,
+    Backend, FakeBackend, InputValue, Limits, LocalBackend, OneOffOptions, PeriodicOptions,
+    TaskEvent, TaskResult, WorkHandler, WorkState, Workmanager,
 };
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-fn recording() -> (Arc<Mutex<Vec<TaskEvent>>>, TaskHandler) {
+fn recording(result: TaskResult) -> (Arc<Mutex<Vec<TaskEvent>>>, WorkHandler) {
     let events: Arc<Mutex<Vec<TaskEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
     (
         events,
-        Arc::new(move |event: TaskEvent| sink.lock().unwrap().push(event)),
+        Arc::new(move |event: TaskEvent| {
+            sink.lock().unwrap().push(event);
+            result
+        }),
     )
 }
 
@@ -40,11 +43,8 @@ async fn settle() {
 
 async fn manager() -> (Workmanager, Arc<Mutex<Vec<TaskEvent>>>) {
     let backend = LocalBackend::new(Limits::default());
-    let (events, handler) = recording();
-    backend
-        .configure(FetchConfig::default(), handler)
-        .await
-        .unwrap();
+    let (events, handler) = recording(TaskResult::Success);
+    backend.execute(handler).await.unwrap();
     (Workmanager::with_backend(backend), events)
 }
 
@@ -57,16 +57,14 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
     let (handler_events, handler_slot, handler_states) =
         (events.clone(), slot.clone(), states.clone());
     backend
-        .configure(
-            FetchConfig::default(),
-            Arc::new(move |event: TaskEvent| {
-                handler_events.lock().unwrap().push(event);
-                if let Some(work) = handler_slot.get() {
-                    let state = work.get_work_info("sync-work").unwrap().unwrap().state;
-                    handler_states.lock().unwrap().push(state);
-                }
-            }),
-        )
+        .execute(Arc::new(move |event: TaskEvent| {
+            handler_events.lock().unwrap().push(event);
+            if let Some(work) = handler_slot.get() {
+                let state = work.get_work_info("sync-work").unwrap().unwrap().state;
+                handler_states.lock().unwrap().push(state);
+            }
+            TaskResult::Success
+        }))
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
@@ -115,16 +113,14 @@ async fn a_periodic_task_reschedules_and_reports_scheduled_between_runs() {
     let (handler_events, handler_slot, handler_scheduled) =
         (events.clone(), slot.clone(), scheduled.clone());
     backend
-        .configure(
-            FetchConfig::default(),
-            Arc::new(move |event: TaskEvent| {
-                handler_events.lock().unwrap().push(event);
-                if let Some(work) = handler_slot.get() {
-                    let answer = work.is_scheduled_by_unique_name("sync-work").unwrap();
-                    handler_scheduled.lock().unwrap().push(answer);
-                }
-            }),
-        )
+        .execute(Arc::new(move |event: TaskEvent| {
+            handler_events.lock().unwrap().push(event);
+            if let Some(work) = handler_slot.get() {
+                let answer = work.is_scheduled_by_unique_name("sync-work").unwrap();
+                handler_scheduled.lock().unwrap().push(answer);
+            }
+            TaskResult::Success
+        }))
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
@@ -296,7 +292,7 @@ async fn work_info_reports_the_record_or_none_for_an_unknown_name() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn recorded_options_are_kept_but_change_nothing_yet() {
+async fn the_options_reach_the_backend_and_a_retry_waits_for_its_backoff() {
     let kept = || OneOffOptions {
         constraints: Some(nsh_background::Constraints {
             required_network_type: Some(nsh_background::NetworkType::Unmetered),
@@ -322,14 +318,35 @@ async fn recorded_options_are_kept_but_change_nothing_yet() {
     assert_eq!(request.tag, expected.tag);
     assert_eq!(fake.registers(), 1);
 
-    let (work, events) = manager().await;
+    let backend = LocalBackend::new(Limits::default());
+    let (events, handler) = recording(TaskResult::Retry);
+    backend.execute(handler).await.unwrap();
+    let work = Workmanager::with_backend(backend);
     work.register_one_off_task("sync-work", "sync", kept())
         .unwrap();
     tokio::time::advance(2 * MINUTE).await;
     settle().await;
     assert_eq!(count(&events), 1);
     assert_eq!(events.lock().unwrap()[0].task_id, "sync");
-    tokio::time::advance(30 * MINUTE).await;
+    tokio::time::advance(Duration::from_secs(10)).await;
     settle().await;
-    assert_eq!(count(&events), 1, "no retries and no constraint gating");
+    assert_eq!(count(&events), 2);
+}
+
+#[test]
+fn a_zero_frequency_is_refused_without_touching_the_backend() {
+    let backend = FakeBackend::new();
+    let work = Workmanager::with_backend(backend.clone());
+    let error = work
+        .register_periodic_task(
+            "sync-work",
+            "sync",
+            PeriodicOptions {
+                frequency: Some(Duration::ZERO),
+                ..PeriodicOptions::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), "ERR_BACKGROUND_INVALID_ARGUMENT");
+    assert_eq!(backend.registers(), 0);
 }
