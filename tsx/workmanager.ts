@@ -19,10 +19,23 @@ export class Workmanager {
 
   async execute(
     handler: (event: TaskEvent) => TaskResult | void | Promise<TaskResult | void>,
+    onTimeout?: (event: TaskEvent) => void | Promise<void>,
   ): Promise<void> {
     await this.backend.execute((event) => {
-      void this.perform(handler, event);
+      if (event.timedOut) void this.expire(onTimeout, event);
+      else void this.perform(handler, event);
     });
+  }
+
+  private async expire(
+    onTimeout: ((event: TaskEvent) => void | Promise<void>) | undefined,
+    event: TaskEvent,
+  ): Promise<void> {
+    try {
+      await onTimeout?.(event);
+    } catch (error: unknown) {
+      console.error(`[Workmanager] the timeout handler for ${event.taskId} failed: ${String(error)}`);
+    }
   }
 
   private async perform(
@@ -36,7 +49,7 @@ export class Workmanager {
       console.error(`[Workmanager] the handler for ${event.taskId} failed: ${String(error)}`);
       result = "failure";
     }
-    if (event.timedOut || result === "pending") return;
+    if (result === "pending") return;
     try {
       await this.backend.finishWithResult(event.taskId, result);
     } catch (error: unknown) {

@@ -87,8 +87,12 @@ pub trait Backend: Send + Sync {
 
     fn cancel(&self, cancel_by: CancelBy) -> BackendFuture<'_, Result<(), BackgroundError>>;
 
-    fn execute(&self, handler: WorkHandler) -> BackendFuture<'_, Result<(), BackgroundError>> {
-        drop(handler);
+    fn execute(
+        &self,
+        handler: WorkHandler,
+        on_timeout: Option<TaskHandler>,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        drop((handler, on_timeout));
         Box::pin(ready(Err(BackgroundError::new(ErrorKind::NotAvailable))))
     }
 

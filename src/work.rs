@@ -67,7 +67,18 @@ impl Workmanager {
         &self,
         handler: impl Fn(TaskEvent) -> TaskResult + Send + Sync + 'static,
     ) -> Result<(), BackgroundError> {
-        resolve_now(self.backend.execute(Arc::new(handler)))
+        resolve_now(self.backend.execute(Arc::new(handler), None))
+    }
+
+    pub fn execute_with_timeout(
+        &self,
+        handler: impl Fn(TaskEvent) -> TaskResult + Send + Sync + 'static,
+        on_timeout: impl Fn(TaskEvent) + Send + Sync + 'static,
+    ) -> Result<(), BackgroundError> {
+        resolve_now(
+            self.backend
+                .execute(Arc::new(handler), Some(Arc::new(on_timeout))),
+        )
     }
 
     pub fn register_one_off_task(
@@ -299,6 +310,29 @@ mod tests {
             Some(ExistingPeriodicWorkPolicy::Update)
         );
         assert_eq!(request.existing_work_policy, None);
+    }
+
+    #[test]
+    fn a_timeout_goes_to_its_own_handler() {
+        let (work, backend) = manager();
+        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (first, second) = (ran.clone(), ran.clone());
+        work.execute_with_timeout(
+            move |_| {
+                first.lock().unwrap().push("work");
+                TaskResult::Success
+            },
+            move |_| second.lock().unwrap().push("timeout"),
+        )
+        .unwrap();
+        let event = |timed_out| TaskEvent {
+            task_id: "sync".to_owned(),
+            timed_out,
+            input: Vec::new(),
+        };
+        assert_eq!(backend.emit_work(event(true)), None);
+        assert_eq!(backend.emit_work(event(false)), Some(TaskResult::Success));
+        assert_eq!(*ran.lock().unwrap(), ["timeout", "work"]);
     }
 
     #[test]

@@ -84,6 +84,7 @@ struct Run {
     generation: u64,
     event: TaskEvent,
     delivered: bool,
+    by_worker: bool,
     deadline_ms: u64,
 }
 
@@ -100,6 +101,7 @@ struct State {
     config: Option<FetchConfig>,
     handler: Option<TaskHandler>,
     worker: Option<WorkHandler>,
+    on_timeout: Option<TaskHandler>,
     jobs: Jobs,
     runs: Vec<Run>,
     retry_at: BTreeMap<String, u64>,
@@ -301,6 +303,7 @@ impl State {
                 key,
                 event,
                 delivered: false,
+                by_worker: false,
                 deadline_ms: 0,
             });
         }
@@ -482,18 +485,18 @@ impl Inner {
             timed_out: true,
             ..run.event
         };
-        let (handler, worker) = {
+        let listener = {
             let state = self.lock();
-            (state.handler.clone(), state.worker.clone())
-        };
-        let told = catch_unwind(AssertUnwindSafe(|| match (handler, worker) {
-            (Some(handler), _) => handler(event),
-            (None, Some(worker)) => {
-                worker(event);
+            if run.by_worker {
+                state.on_timeout.clone()
+            } else {
+                state.handler.clone()
             }
-            (None, None) => {}
-        }));
-        if told.is_err() {
+        };
+        let Some(listener) = listener else {
+            return;
+        };
+        if catch_unwind(AssertUnwindSafe(|| listener(event))).is_err() {
             log::error!("nsh-background: a task handler panicked");
         }
     }
@@ -518,6 +521,7 @@ impl Inner {
                         run.delivered = true;
                         run.deadline_ms = now.saturating_add(timeout);
                         let worker = worker.filter(|_| run.key.starts_with(WORK_PREFIX));
+                        run.by_worker = worker.is_some();
                         (run.id, run.event.clone(), handler, worker)
                     })
             };
@@ -1059,10 +1063,15 @@ impl Backend for LocalBackend {
         Box::pin(ready(Ok(self.inner.system.status())))
     }
 
-    fn execute(&self, handler: WorkHandler) -> BackendFuture<'_, Result<(), BackgroundError>> {
+    fn execute(
+        &self,
+        handler: WorkHandler,
+        on_timeout: Option<TaskHandler>,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
         {
             let mut state = self.inner.lock();
             state.worker = Some(handler);
+            state.on_timeout = on_timeout;
             let now = self.inner.clock.now_ms();
             state.release_held(now);
         }
@@ -1315,13 +1324,34 @@ mod tests {
         let events = Events::default();
         let sink = events.clone();
         backend
-            .execute(Arc::new(move |event: TaskEvent| {
-                sink.lock().unwrap().push(event);
-                result
-            }))
+            .execute(
+                Arc::new(move |event: TaskEvent| {
+                    sink.lock().unwrap().push(event);
+                    result
+                }),
+                None,
+            )
             .await
             .unwrap();
         events
+    }
+
+    async fn watched_worker(backend: &LocalBackend) -> (Events, Events) {
+        let (events, timeouts) = (Events::default(), Events::default());
+        let (ran, late) = (events.clone(), timeouts.clone());
+        backend
+            .execute(
+                Arc::new(move |event: TaskEvent| {
+                    ran.lock().unwrap().push(event);
+                    TaskResult::Pending
+                }),
+                Some(Arc::new(move |event: TaskEvent| {
+                    late.lock().unwrap().push(event);
+                })),
+            )
+            .await
+            .unwrap();
+        (events, timeouts)
     }
 
     fn request(name: &str, delay: Duration) -> WorkRequest {
@@ -1364,7 +1394,7 @@ mod tests {
             let _ = sent.send(event.task_id);
             TaskResult::Success
         });
-        crate::backend::resolve_now(backend.execute(handler)).unwrap();
+        crate::backend::resolve_now(backend.execute(handler, None)).unwrap();
         crate::backend::resolve_now(
             backend.register(request("outside", Duration::from_millis(20))),
         )
@@ -1677,16 +1707,51 @@ mod tests {
     async fn an_expired_system_job_times_out_its_runs_and_retries_them() {
         let system = Arc::<Scripted>::default();
         let backend = backend(&system, None);
-        let events = worker(&backend, TaskResult::Pending).await;
+        let (events, timeouts) = watched_worker(&backend).await;
         backend
             .register(request("long", Duration::ZERO))
             .await
             .unwrap();
         wait(SECOND).await;
         backend.inner.os_expired(|key| key == "work:long");
-        assert!(events.lock().unwrap()[1].timed_out);
+        assert_eq!(count(&events), 1);
+        assert_eq!(count(&timeouts), 1);
+        assert!(timeouts.lock().unwrap()[0].timed_out);
         assert_eq!(state(&backend, "long").await, WorkState::Scheduled);
         wait(31 * SECOND).await;
-        assert_eq!(count(&events), 3);
+        assert_eq!(count(&events), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_times_out_is_not_run_again() {
+        let backend = backend(&Arc::default(), None).with_run_timeout(MINUTE);
+        let (fetched, fetch) = crate::testing::recording();
+        backend
+            .configure(FetchConfig::default(), fetch)
+            .await
+            .unwrap();
+        let (events, timeouts) = watched_worker(&backend).await;
+        backend
+            .register(request("slow", Duration::ZERO))
+            .await
+            .unwrap();
+        wait(2 * MINUTE).await;
+        assert_eq!(state(&backend, "slow").await, WorkState::Failed);
+        assert_eq!(count(&events), 1);
+        assert_eq!(count(&timeouts), 1);
+        assert_eq!(count(&fetched), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_timeout_handler_nothing_runs_on_a_timeout() {
+        let backend = backend(&Arc::default(), None).with_run_timeout(MINUTE);
+        let events = worker(&backend, TaskResult::Pending).await;
+        backend
+            .register(request("slow", Duration::ZERO))
+            .await
+            .unwrap();
+        wait(2 * MINUTE).await;
+        assert_eq!(state(&backend, "slow").await, WorkState::Failed);
+        assert_eq!(count(&events), 1);
     }
 }

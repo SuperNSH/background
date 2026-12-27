@@ -35,6 +35,7 @@ struct FakeState {
     registers: usize,
     cancels: usize,
     worker: Option<WorkHandler>,
+    on_timeout: Option<TaskHandler>,
     last_result: Option<TaskResult>,
     foreground: Option<ForegroundOptions>,
     foreground_error: Option<BackgroundError>,
@@ -73,6 +74,7 @@ impl FakeBackend {
                 registers: 0,
                 cancels: 0,
                 worker: None,
+                on_timeout: None,
                 last_result: None,
                 foreground: None,
                 foreground_error: None,
@@ -163,6 +165,13 @@ impl FakeBackend {
     }
 
     pub fn emit_work(&self, event: TaskEvent) -> Option<TaskResult> {
+        if event.timed_out {
+            let on_timeout = self.lock().on_timeout.clone();
+            if let Some(on_timeout) = on_timeout {
+                on_timeout(event);
+            }
+            return None;
+        }
         let worker = self.lock().worker.clone();
         worker.map(|worker| worker(event))
     }
@@ -265,8 +274,16 @@ impl Backend for FakeBackend {
         Box::pin(ready(Ok(())))
     }
 
-    fn execute(&self, handler: WorkHandler) -> BackendFuture<'_, Result<(), BackgroundError>> {
-        self.lock().worker = Some(handler);
+    fn execute(
+        &self,
+        handler: WorkHandler,
+        on_timeout: Option<TaskHandler>,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        {
+            let mut state = self.lock();
+            state.worker = Some(handler);
+            state.on_timeout = on_timeout;
+        }
         Box::pin(ready(Ok(())))
     }
 

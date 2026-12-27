@@ -44,7 +44,7 @@ async fn settle() {
 async fn manager() -> (Workmanager, Arc<Mutex<Vec<TaskEvent>>>) {
     let backend = LocalBackend::new(Limits::default());
     let (events, handler) = recording(TaskResult::Success);
-    backend.execute(handler).await.unwrap();
+    backend.execute(handler, None).await.unwrap();
     (Workmanager::with_backend(backend), events)
 }
 
@@ -57,14 +57,17 @@ async fn a_one_off_task_runs_after_its_initial_delay_then_succeeds() {
     let (handler_events, handler_slot, handler_states) =
         (events.clone(), slot.clone(), states.clone());
     backend
-        .execute(Arc::new(move |event: TaskEvent| {
-            handler_events.lock().unwrap().push(event);
-            if let Some(work) = handler_slot.get() {
-                let state = work.get_work_info("sync-work").unwrap().unwrap().state;
-                handler_states.lock().unwrap().push(state);
-            }
-            TaskResult::Success
-        }))
+        .execute(
+            Arc::new(move |event: TaskEvent| {
+                handler_events.lock().unwrap().push(event);
+                if let Some(work) = handler_slot.get() {
+                    let state = work.get_work_info("sync-work").unwrap().unwrap().state;
+                    handler_states.lock().unwrap().push(state);
+                }
+                TaskResult::Success
+            }),
+            None,
+        )
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
@@ -113,14 +116,17 @@ async fn a_periodic_task_reschedules_and_reports_scheduled_between_runs() {
     let (handler_events, handler_slot, handler_scheduled) =
         (events.clone(), slot.clone(), scheduled.clone());
     backend
-        .execute(Arc::new(move |event: TaskEvent| {
-            handler_events.lock().unwrap().push(event);
-            if let Some(work) = handler_slot.get() {
-                let answer = work.is_scheduled_by_unique_name("sync-work").unwrap();
-                handler_scheduled.lock().unwrap().push(answer);
-            }
-            TaskResult::Success
-        }))
+        .execute(
+            Arc::new(move |event: TaskEvent| {
+                handler_events.lock().unwrap().push(event);
+                if let Some(work) = handler_slot.get() {
+                    let answer = work.is_scheduled_by_unique_name("sync-work").unwrap();
+                    handler_scheduled.lock().unwrap().push(answer);
+                }
+                TaskResult::Success
+            }),
+            None,
+        )
         .await
         .unwrap();
     let work = Workmanager::with_backend(backend);
@@ -320,7 +326,7 @@ async fn the_options_reach_the_backend_and_a_retry_waits_for_its_backoff() {
 
     let backend = LocalBackend::new(Limits::default());
     let (events, handler) = recording(TaskResult::Retry);
-    backend.execute(handler).await.unwrap();
+    backend.execute(handler, None).await.unwrap();
     let work = Workmanager::with_backend(backend);
     work.register_one_off_task("sync-work", "sync", kept())
         .unwrap();

@@ -188,10 +188,14 @@ impl NativeBackgroundFetch {
 
     pub async fn execute(this: Instance<Self>) -> Result<(), JsError> {
         let (work, events) = this.with(|native| (native.work.clone(), native.events.clone()));
-        work.execute(move |event| {
-            events.push(event, true);
-            TaskResult::Pending
-        })
+        let timeouts = events.clone();
+        work.execute_with_timeout(
+            move |event| {
+                events.push(event, true);
+                TaskResult::Pending
+            },
+            move |event| timeouts.push(event, true),
+        )
         .map_err(into_js)
     }
 

@@ -172,6 +172,32 @@ test("execute finishes each run with what the handler made of it", async () => {
   expect(await run("plain", true)).toEqual([3, "failure"]);
 });
 
+test("a run that timed out goes to the timeout handler and is not executed again", async () => {
+  const backend = memoryBackend();
+  const work = new Workmanager({ backend });
+  const ran: string[] = [];
+  const expired: string[] = [];
+  await work.execute(
+    (event) => {
+      ran.push(event.taskId);
+    },
+    (event) => {
+      expired.push(event.taskId);
+    },
+  );
+
+  backend.emitWork({ taskId: "slow", timedOut: true, input: {} });
+  await settled();
+  expect([ran, expired, backend.finishes()]).toEqual([[], ["slow"], 0]);
+
+  await work.execute((event) => {
+    ran.push(event.taskId);
+  });
+  backend.emitWork({ taskId: "slow", timedOut: true, input: {} });
+  await settled();
+  expect([ran, expired]).toEqual([[], ["slow"]]);
+});
+
 test("a zero frequency rejects, and the persistence options reach the backend", async () => {
   const backend = memoryBackend();
   const work = new Workmanager({ backend });
