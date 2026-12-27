@@ -28,9 +28,16 @@ alive() {
   [ -n "$(adb shell pidof "$app" || true)" ]
 }
 
+# why: with the screen off or locked HOME does nothing, so the app stays on top and am kill spares it.
+unlock() {
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard > /dev/null
+}
+
 adb install -r "$apk"
 trap 'adb uninstall "$app" > /dev/null 2>&1 || true' EXIT
 adb logcat -c
+unlock
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 
 echo "== the app queues work and starts a foreground service"
@@ -56,13 +63,19 @@ done
 if foreground; then fail "the foreground service did not stop"; fi
 
 echo "== a killed app is started again for its work"
-adb shell input keyevent KEYCODE_HOME
 for _ in $(seq 20); do
+  unlock
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
   adb shell am kill "$app"
   alive || break
-  sleep 1
 done
-if alive; then fail "the app was not killed"; fi
+if alive; then
+  adb shell dumpsys power | grep mWakefulness= || true
+  adb shell dumpsys window | grep -E "mCurrentFocus|isKeyguardShowing|mDreamingLockscreen" || true
+  adb shell dumpsys activity processes "$app" | grep -E "ProcessRecord|adj|ProcState" || true
+  fail "the app was not killed"
+fi
 if adb logcat -d -s nsh | grep -q 'E2E ran later'; then fail "the work ran before the app was killed"; fi
 adb logcat -c
 seen 'E2E headless setup' 300
