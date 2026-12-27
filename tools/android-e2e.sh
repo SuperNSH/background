@@ -29,6 +29,7 @@ alive() {
 }
 
 adb install -r "$apk"
+trap 'adb uninstall "$app" > /dev/null 2>&1 || true' EXIT
 adb logcat -c
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 
@@ -61,4 +62,3 @@ if adb logcat -d -s nsh | grep -q 'E2E ran later'; then fail "the work ran befor
 adb logcat -c
 seen 'E2E headless setup' 300
 seen 'E2E ran later' 120
-adb uninstall "$app"
