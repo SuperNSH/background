@@ -126,6 +126,11 @@ pub(crate) fn low_storage(free: u64, total: u64) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+fn wide(value: impl Into<u64>) -> u64 {
+    value.into()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub(crate) fn storage_low_at(path: &std::path::Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
@@ -141,10 +146,10 @@ pub(crate) fn storage_low_at(path: &std::path::Path) -> bool {
     }
     // SAFETY: statvfs succeeded, so it filled the struct.
     let stats = unsafe { stats.assume_init() };
-    let block = stats.f_frsize as u64;
+    let block = wide(stats.f_frsize);
     low_storage(
-        (stats.f_bavail as u64).saturating_mul(block),
-        (stats.f_blocks as u64).saturating_mul(block),
+        wide(stats.f_bavail).saturating_mul(block),
+        wide(stats.f_blocks).saturating_mul(block),
     )
 }
 
