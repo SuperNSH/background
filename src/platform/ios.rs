@@ -158,7 +158,10 @@ fn registered(identifier: &str) -> bool {
 }
 
 fn submit(identifier: &str, wanted: Option<Request>) {
-    let Some(scheduler) = scheduler().filter(|_| registered(identifier)) else {
+    if !registered(identifier) {
+        return;
+    }
+    let Some(scheduler) = scheduler() else {
         return;
     };
     let name = NSString::from_str(identifier);
@@ -388,7 +391,10 @@ fn register() {
     // SAFETY: reads one value of the Info.plist, an array of strings when set.
     let permitted: Option<Retained<NSArray<NSString>>> =
         unsafe { msg_send![&bundle, objectForInfoDictionaryKey: &*key] };
-    let (Some(permitted), Some(scheduler)) = (permitted, scheduler()) else {
+    let Some(permitted) = permitted else {
+        return;
+    };
+    let Some(scheduler) = scheduler() else {
         return;
     };
     for (index, identifier) in KINDS.into_iter().enumerate() {
