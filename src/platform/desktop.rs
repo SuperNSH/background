@@ -157,15 +157,22 @@ impl<D: Desktop> DesktopSystem<D> {
             }
             return Ok(());
         };
-        let wanted = format!("{} {} {}", wakeup.at_ms, wakeup.repeat_ms, wakeup.reboot);
-        if registered.as_deref() == Some(wanted.as_str()) {
-            return Ok(());
-        }
+        let wanted = format!("{} {} {}\n", wakeup.at_ms, wakeup.repeat_ms, wakeup.reboot);
+        let now = now_ms();
+        let armed_until = registered
+            .as_deref()
+            .and_then(|text| text.strip_prefix(&wanted))
+            .and_then(|until| until.parse::<u64>().ok());
+        let at_ms = match armed_until {
+            Some(until) if until > now => return Ok(()),
+            Some(_) => now.saturating_add(wakeup.repeat_ms),
+            None => wakeup.at_ms.max(now.saturating_add(NOTICE_MS)),
+        };
         fs::create_dir_all(&app.data)?;
-        let at_ms = wakeup.at_ms.max(now_ms().saturating_add(NOTICE_MS));
         self.os
             .register(app, Wakeup { at_ms, ..wakeup }, self.background)?;
-        fs::write(marker, wanted)
+        let until = at_ms.saturating_add(wakeup.repeat_ms);
+        fs::write(marker, format!("{wanted}{until}"))
     }
 
     fn changed(&self, app: &App, wanted: Option<Wakeup>) -> Result<(), BackgroundError> {
@@ -346,20 +353,30 @@ pub(crate) fn systemd_service(app: &App) -> String {
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn systemd_timer(app: &App, wakeup: Wakeup) -> String {
-    let (year, month, day, hour, minute, second) = utc(wakeup.at_ms);
+    let calendar = |ms: u64| {
+        let (year, month, day, hour, minute, second) = utc(ms);
+        format!("OnCalendar={year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC\n")
+    };
     format!(
         "[Unit]\nDescription=Background work ({})\n\n\
-         [Timer]\nOnCalendar={year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC\n\
-         OnUnitInactiveSec={}s\nAccuracySec=30s\nPersistent=true\n\n\
+         [Timer]\n{}{}AccuracySec=30s\nPersistent=true\n\n\
          [Install]\nWantedBy=timers.target\n",
         app.name,
-        wakeup.repeat_ms / 1000
+        calendar(wakeup.at_ms),
+        calendar(wakeup.at_ms.saturating_add(wakeup.repeat_ms))
     )
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn launch_agent(app: &App, wakeup: Wakeup, local: [i32; 4]) -> String {
-    let [month, day, hour, minute] = local;
+pub(crate) fn launch_agent(app: &App, local: [[i32; 4]; 2]) -> String {
+    let times: String = local
+        .iter()
+        .map(|[month, day, hour, minute]| {
+            format!(
+                "<dict><key>Month</key><integer>{month}</integer><key>Day</key><integer>{day}</integer><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>{minute}</integer></dict>"
+            )
+        })
+        .collect();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -367,8 +384,7 @@ pub(crate) fn launch_agent(app: &App, wakeup: Wakeup, local: [i32; 4]) -> String
 <dict>
 <key>Label</key><string>{label}</string>
 <key>ProgramArguments</key><array><string>{program}</string><string>{BACKGROUND_FLAG}</string></array>
-<key>StartCalendarInterval</key><dict><key>Month</key><integer>{month}</integer><key>Day</key><integer>{day}</integer><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>{minute}</integer></dict>
-<key>StartInterval</key><integer>{repeat}</integer>
+<key>StartCalendarInterval</key><array>{times}</array>
 <key>ProcessType</key><string>Background</string>
 <key>RunAtLoad</key><false/>
 </dict>
@@ -376,7 +392,6 @@ pub(crate) fn launch_agent(app: &App, wakeup: Wakeup, local: [i32; 4]) -> String
 "#,
         label = xml(&app.name),
         program = xml(&app.program.to_string_lossy()),
-        repeat = wakeup.repeat_ms / 1000,
     )
 }
 
@@ -499,6 +514,26 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_whose_times_have_passed_is_set_again_one_interval_ahead() {
+        let recording = Recording::default();
+        let app = app("rearm");
+        let system = DesktopSystem::new(recording.clone(), Some(app.clone()), false);
+        system.apply(&[planned(5, true, true)]).unwrap();
+        system.apply(&[planned(5, true, true)]).unwrap();
+        assert_eq!(held(&recording.0).len(), 1);
+
+        fs::write(
+            app.data.join("wakeup"),
+            format!("5 {SHORTEST_REPEAT_MS} false\n1"),
+        )
+        .unwrap();
+        system.apply(&[planned(5, true, true)]).unwrap();
+        assert_eq!(held(&recording.0).len(), 2);
+        assert!(held(&recording.0)[1].unwrap().at_ms >= now_ms() + SHORTEST_REPEAT_MS - 5_000);
+        fs::remove_dir_all(app.data.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn only_one_process_of_an_app_runs_its_saved_work() {
         let app = app("claim");
         let first = DesktopSystem::new(Recording::default(), Some(app.clone()), false);
@@ -547,13 +582,15 @@ mod tests {
         );
         let timer = systemd_timer(&app, wakeup);
         assert!(timer.contains("OnCalendar=2026-12-28 10:15:30 UTC\n"));
-        assert!(timer.contains("OnUnitInactiveSec=900s\n"));
+        assert!(timer.contains("OnCalendar=2026-12-28 10:30:30 UTC\n"));
+        assert!(!timer.contains("OnUnitInactiveSec"));
         assert!(timer.contains("WantedBy=timers.target"));
 
-        let plist = launch_agent(&app, wakeup, [12, 28, 15, 16]);
+        let plist = launch_agent(&app, [[12, 28, 15, 16], [12, 28, 15, 31]]);
         assert!(plist.contains("<string>/opt/My App/app%1 &amp; co</string>"));
         assert!(plist.contains("<key>Minute</key><integer>16</integer>"));
-        assert!(plist.contains("<key>StartInterval</key><integer>900</integer>"));
+        assert!(plist.contains("<key>Minute</key><integer>31</integer>"));
+        assert!(!plist.contains("<key>StartInterval</key>"));
 
         let task = scheduled_task(&app, wakeup);
         assert!(task.contains("<StartBoundary>2026-12-28T10:15:30Z</StartBoundary>"));

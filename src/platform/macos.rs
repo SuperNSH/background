@@ -102,7 +102,9 @@ impl Desktop for Launchd {
 
     fn register(&self, app: &App, wakeup: Wakeup, background: bool) -> io::Result<()> {
         let plist = self.plist(app)?;
-        let agent = desktop::launch_agent(app, wakeup, local_time(wakeup.at_ms)?);
+        let again = wakeup.at_ms.saturating_add(wakeup.repeat_ms);
+        let times = [local_time(wakeup.at_ms)?, local_time(again)?];
+        let agent = desktop::launch_agent(app, times);
         if let Some(agents) = &self.agents {
             fs::create_dir_all(agents)?;
         }
