@@ -17,9 +17,3 @@ pub(crate) fn recording() -> Recording {
         }),
     )
 }
-
-pub(crate) async fn settle() {
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
-    }
-}
