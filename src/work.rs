@@ -242,6 +242,8 @@ mod tests {
                 backoff_policy: Some(BackoffPolicy::Linear),
                 backoff_policy_delay: Some(Duration::from_secs(10)),
                 tag: Some("uploads".to_owned()),
+                stop_on_terminate: None,
+                start_on_boot: None,
             },
         )
         .unwrap();
