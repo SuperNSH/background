@@ -33,7 +33,7 @@ fn take_work() {
 }
 
 fn queue(task: &str, options: OneOffOptions) {
-    let queued = Workmanager::new().register_one_off_task(format!("e2e-{task}"), task, options);
+    let queued = Workmanager::new().register_one_off_task(&format!("e2e-{task}"), task, options);
     log::info!("E2E {task} {queued:?}");
 }
 
