@@ -8,7 +8,29 @@ repository = "https://github.com/SuperNSH/background"
 authors = ["hmziqrs"]
 readme = "README.md"
 keywords = ["nshm", "nsh", "background", "background-fetch", "workmanager"]
-include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**", "/android/*.jar"]
+
+[package.metadata.nsh.ios.infoPlist]
+BGTaskSchedulerPermittedIdentifiers = ["dev.supernsh.background.refresh", "dev.supernsh.background.processing"]
+UIBackgroundModes = ["fetch", "processing"]
+
+[package.metadata.nsh.android]
+libraries = ["android/nsh-background.jar"]
+permissions = [
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+]
+application = [
+    '<service android:name="dev.supernsh.nsh.background.JobBridge" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>',
+    '<service android:name="dev.supernsh.nsh.background.ForegroundBridge" android:exported="false" android:foregroundServiceType="shortService|dataSync"/>',
+]
+
+[package.metadata.nsh.features.data-sync.android]
+permissions = ["android.permission.FOREGROUND_SERVICE_DATA_SYNC"]
+
+[features]
+data-sync = []
 
 [workspace]
 exclude = ["examples"]
@@ -19,9 +41,38 @@ name = "nsh_background"
 path = "src/lib.rs"
 
 [dependencies]
+log = "0.4.32"
 nsh-core = "0.11.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }
+
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
+libc = "0.2.189"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+ndk-context = "0.1.1"
+nsh-platform-android = { version = "0.11.1", default-features = false }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSDictionary", "NSError", "NSObject", "NSProcessInfo", "NSString"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "time", "test-util"] }
