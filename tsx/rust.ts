@@ -11,9 +11,11 @@ import {
   STATUS_DENIED,
   type CancelBy,
   type FetchConfig,
+  type ForegroundOptions,
   type Status,
   type TaskConfig,
   type TaskEvent,
+  type TaskResult,
   type Input,
   type WorkInfo,
   type WorkRequest,
@@ -38,6 +40,8 @@ function nativeOneOffOptions(request: WorkRequest): NativeOneOffOptions {
   if (request.backoffPolicyDelayMs !== undefined) options.backoffPolicyDelayMs = request.backoffPolicyDelayMs;
   if (request.tag !== undefined) options.tag = request.tag;
   if (request.input !== undefined) options.input = request.input;
+  if (request.stopOnTerminate !== undefined) options.stopOnTerminate = request.stopOnTerminate;
+  if (request.startOnBoot !== undefined) options.startOnBoot = request.startOnBoot;
   return options;
 }
 
@@ -53,12 +57,15 @@ function nativePeriodicOptions(request: WorkRequest): NativePeriodicOptions {
   if (request.backoffPolicyDelayMs !== undefined) options.backoffPolicyDelayMs = request.backoffPolicyDelayMs;
   if (request.tag !== undefined) options.tag = request.tag;
   if (request.input !== undefined) options.input = request.input;
+  if (request.stopOnTerminate !== undefined) options.stopOnTerminate = request.stopOnTerminate;
+  if (request.startOnBoot !== undefined) options.startOnBoot = request.startOnBoot;
   return options;
 }
 
 class RustBackend implements BackgroundBackend {
   private readonly native = new NativeBackgroundFetch();
   private onTask: ((event: TaskEvent) => void) | null = null;
+  private onWork: ((event: TaskEvent) => void) | null = null;
   private pumping = false;
 
   status(): Promise<Status> {
@@ -92,7 +99,43 @@ class RustBackend implements BackgroundBackend {
 
   scheduleTask(config: TaskConfig): Promise<boolean> {
     const native: NativeTaskConfig = { ...config, periodic: config.periodic ?? false };
-    return this.settle(() => this.native.scheduleTask(native));
+    return this.settle(async () => {
+      const scheduled = await this.native.scheduleTask(native);
+      this.pump();
+      return scheduled;
+    });
+  }
+
+  execute(onWork: (event: TaskEvent) => void): Promise<void> {
+    this.onWork = onWork;
+    return this.settle(async () => {
+      await this.native.execute();
+      this.pump();
+    });
+  }
+
+  finishWithResult(taskId: string, result: TaskResult): Promise<void> {
+    return this.settle(() => this.native.finishWithResult(taskId, result));
+  }
+
+  startForeground(options: ForegroundOptions): Promise<void> {
+    return this.settle(() => this.native.startForeground(options.title, options.text, options.type));
+  }
+
+  stopForeground(): Promise<void> {
+    return this.settle(() => this.native.stopForeground());
+  }
+
+  removePersistent(): Promise<void> {
+    return this.settle(() => this.native.removePersistent());
+  }
+
+  launchedInBackground(): Promise<boolean> {
+    return this.settle(() => this.native.launchedInBackground());
+  }
+
+  stayOpen(): Promise<void> {
+    return this.settle(() => this.native.stayOpen());
   }
 
   finish(taskId: string): Promise<void> {
@@ -100,14 +143,14 @@ class RustBackend implements BackgroundBackend {
   }
 
   register(request: WorkRequest): Promise<void> {
-    if (request.kind === "oneOff") {
-      return this.settle(() =>
-        this.native.registerOneOffTask(request.uniqueName, request.taskName, nativeOneOffOptions(request)),
-      );
-    }
-    return this.settle(() =>
-      this.native.registerPeriodicTask(request.uniqueName, request.taskName, nativePeriodicOptions(request)),
-    );
+    return this.settle(async () => {
+      if (request.kind === "oneOff") {
+        await this.native.registerOneOffTask(request.uniqueName, request.taskName, nativeOneOffOptions(request));
+      } else {
+        await this.native.registerPeriodicTask(request.uniqueName, request.taskName, nativePeriodicOptions(request));
+      }
+      this.pump();
+    });
   }
 
   isScheduled(uniqueName: string): Promise<boolean> {
@@ -134,14 +177,15 @@ class RustBackend implements BackgroundBackend {
   }
 
   private pump(): void {
-    if (this.pumping) return;
+    if (this.pumping || (this.onTask === null && this.onWork === null)) return;
     this.pumping = true;
     void (async () => {
       try {
         for (;;) {
           const event = await this.native.nextEvent();
           if (event === null) return;
-          this.onTask?.({ taskId: event.taskId, timedOut: event.timedOut, input: event.input as Input });
+          const handler = event.work ? this.onWork : this.onTask;
+          handler?.({ taskId: event.taskId, timedOut: event.timedOut, input: event.input as Input });
         }
       } catch {
         this.pumping = false;
