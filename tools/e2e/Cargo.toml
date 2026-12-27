@@ -1,0 +1,13 @@
+[package]
+name = "background-e2e"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+log = "0.4.32"
+nsh-base = "0.11.1"
+nsh-background = { path = "../.." }
+nsh-core = "0.11.1"
