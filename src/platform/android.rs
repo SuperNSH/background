@@ -342,7 +342,9 @@ fn started(env: &mut JNIEnv<'_>, context: &JObject<'_>, key: &JString<'_>) -> bo
     held(&RUNNING).insert(key.clone());
     let backend = super::local();
     held(&SCHEDULED).remove(&key);
-    crate::headless::run();
+    if !backend.inner.heard() {
+        crate::headless::run();
+    }
     backend
         .inner
         .os_wake(|job, _| job == key, Some(&key), |_| {});

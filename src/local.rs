@@ -379,6 +379,11 @@ impl Inner {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+    pub(crate) fn heard(&self) -> bool {
+        self.lock().heard()
+    }
+
     fn boot(&self) -> String {
         self.store
             .as_ref()
@@ -686,6 +691,20 @@ impl Inner {
                 state.os_fired.insert(key.clone());
                 let until = now.saturating_add(HANDLER_WAIT_MS);
                 state.os_waiting.insert(key.clone(), until);
+                fired.push(key);
+            }
+            let started: Vec<String> = state
+                .runs
+                .iter()
+                .map(|run| run.key.clone())
+                .filter(|key| {
+                    !fired.contains(key) && state.jobs.get(key).is_some_and(|job| matches(key, job))
+                })
+                .collect();
+            for key in started {
+                state
+                    .os_waiting
+                    .insert(key.clone(), now.saturating_add(HANDLER_WAIT_MS));
                 fired.push(key);
             }
             if let Some(key) = key {
@@ -1627,6 +1646,30 @@ mod tests {
                 .lock()
                 .unwrap()
                 .contains(&("work:idle".to_owned(), true))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_system_wake_also_waits_for_work_that_is_already_running() {
+        let system = Arc::<Scripted>::default();
+        let backend = backend(&system, None);
+        worker(&backend, TaskResult::Pending).await;
+        backend
+            .register(request("busy", Duration::ZERO))
+            .await
+            .unwrap();
+        wait(SECOND).await;
+        let mut woken = Vec::new();
+        backend
+            .inner
+            .os_wake(|_, _| true, None, |keys| woken = keys);
+        assert_eq!(woken, ["work:busy"]);
+        wait(2 * MINUTE).await;
+        assert!(system.completed.lock().unwrap().is_empty());
+        backend.finish("busy").await.unwrap();
+        assert_eq!(
+            *system.completed.lock().unwrap(),
+            [("work:busy".to_owned(), true)]
         );
     }
 

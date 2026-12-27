@@ -348,7 +348,9 @@ fn launched(identifier: &'static str, task: *mut AnyObject) {
         },
     );
     held(&system.submitted).remove(identifier);
-    crate::headless::run();
+    if !backend.inner.heard() {
+        crate::headless::run();
+    }
     let expired = {
         let backend = backend.clone();
         let system = system.clone();
