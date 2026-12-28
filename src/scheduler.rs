@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use crate::{
     backend::{Backend, TaskEvent, TaskHandler, resolve_now},
     error::{BackgroundError, ErrorKind},
-    options::{FetchConfig, Status, TaskConfig},
+    options::{FetchConfig, ForegroundOptions, Status, TaskConfig, TaskResult},
 };
 
 pub const FETCH_TASK_ID: &str = "flutter_background_fetch";
@@ -83,7 +83,7 @@ impl BackgroundFetch {
         if !*self.shared.configured() {
             return Err(BackgroundError::new(ErrorKind::NotConfigured));
         }
-        if config.task_id.trim().is_empty() {
+        if config.task_id.trim().is_empty() || (config.periodic && config.delay.is_zero()) {
             return Err(BackgroundError::new(ErrorKind::InvalidArgument));
         }
         resolve_now(self.shared.backend.schedule_task(config))
@@ -91,6 +91,37 @@ impl BackgroundFetch {
 
     pub fn finish(&self, task_id: &str) -> Result<(), BackgroundError> {
         resolve_now(self.shared.backend.finish(task_id))
+    }
+
+    pub fn finish_with_result(
+        &self,
+        task_id: &str,
+        result: TaskResult,
+    ) -> Result<(), BackgroundError> {
+        resolve_now(self.shared.backend.finish_with_result(task_id, result))
+    }
+
+    pub fn start_foreground(&self, options: ForegroundOptions) -> Result<(), BackgroundError> {
+        if options.title.trim().is_empty() {
+            return Err(BackgroundError::new(ErrorKind::InvalidArgument));
+        }
+        resolve_now(self.shared.backend.start_foreground(options))
+    }
+
+    pub fn stop_foreground(&self) -> Result<(), BackgroundError> {
+        resolve_now(self.shared.backend.stop_foreground())
+    }
+
+    pub fn remove_persistent(&self) -> Result<(), BackgroundError> {
+        resolve_now(self.shared.backend.remove_persistent())
+    }
+
+    pub fn launched_in_background(&self) -> bool {
+        self.shared.backend.launched_in_background()
+    }
+
+    pub fn stay_open(&self) {
+        self.shared.backend.stay_open();
     }
 }
 

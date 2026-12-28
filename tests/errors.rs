@@ -69,6 +69,8 @@ fn one_off_request() -> WorkRequest {
         backoff_policy: None,
         backoff_policy_delay: None,
         tag: None,
+        stop_on_terminate: None,
+        start_on_boot: None,
     }
 }
 

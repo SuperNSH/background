@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
@@ -18,7 +20,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum NetworkType {
     #[default]
     None,
@@ -127,7 +129,7 @@ impl Default for TaskConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Constraints {
     pub requires_battery_not_low: bool,
     pub requires_charging: bool,
@@ -157,7 +159,7 @@ pub enum BackoffPolicy {
     Exponential,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkState {
     Scheduled,
     Running,
@@ -175,7 +177,7 @@ pub struct WorkInfo {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InputValue {
     Bool(bool),
     Int(i64),
@@ -184,6 +186,28 @@ pub enum InputValue {
 }
 
 pub type Input = Vec<(String, InputValue)>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TaskResult {
+    Success,
+    Failure,
+    Retry,
+    Pending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ForegroundType {
+    #[default]
+    ShortService,
+    DataSync,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ForegroundOptions {
+    pub title: String,
+    pub text: String,
+    pub kind: ForegroundType,
+}
 
 #[cfg(test)]
 mod tests {

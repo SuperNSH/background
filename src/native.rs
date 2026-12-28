@@ -14,9 +14,9 @@ use tokio::sync::Notify;
 
 use crate::{
     BackgroundError, BackgroundFetch, BackoffPolicy, Constraints, ErrorKind,
-    ExistingPeriodicWorkPolicy, ExistingWorkPolicy, FetchConfig, Input, InputValue, NetworkType,
-    OneOffOptions, PeriodicOptions, TaskConfig, TaskEvent, TaskType, WorkInfo, WorkState,
-    Workmanager,
+    ExistingPeriodicWorkPolicy, ExistingWorkPolicy, FetchConfig, ForegroundOptions, ForegroundType,
+    Input, InputValue, NetworkType, OneOffOptions, PeriodicOptions, TaskConfig, TaskEvent,
+    TaskResult, TaskType, WorkInfo, WorkState, Workmanager,
 };
 
 #[derive(JsObject, Clone, Debug, Default)]
@@ -64,6 +64,8 @@ pub struct NativeOneOffOptions {
     pub backoff_policy_delay_ms: Option<f64>,
     pub tag: Option<String>,
     pub input: Option<JsonValue>,
+    pub stop_on_terminate: Option<bool>,
+    pub start_on_boot: Option<bool>,
 }
 
 #[derive(JsObject, Clone, Debug, Default)]
@@ -81,6 +83,8 @@ pub struct NativePeriodicOptions {
     pub backoff_policy_delay_ms: Option<f64>,
     pub tag: Option<String>,
     pub input: Option<JsonValue>,
+    pub stop_on_terminate: Option<bool>,
+    pub start_on_boot: Option<bool>,
 }
 
 #[derive(JsObject, Clone, Debug, PartialEq)]
@@ -88,6 +92,7 @@ pub struct NativeTaskEvent {
     pub task_id: String,
     pub timed_out: bool,
     pub input: JsonValue,
+    pub work: bool,
 }
 
 #[derive(JsObject, Clone, Debug)]
@@ -101,18 +106,18 @@ pub struct NativeWorkInfo {
 
 #[derive(Default)]
 struct Events {
-    queue: Mutex<VecDeque<TaskEvent>>,
+    queue: Mutex<VecDeque<(TaskEvent, bool)>>,
     changed: Notify,
     epoch: AtomicU64,
 }
 
 impl Events {
-    fn queue(&self) -> MutexGuard<'_, VecDeque<TaskEvent>> {
+    fn queue(&self) -> MutexGuard<'_, VecDeque<(TaskEvent, bool)>> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn push(&self, event: TaskEvent) {
-        self.queue().push_back(event);
+    fn push(&self, event: TaskEvent, work: bool) {
+        self.queue().push_back((event, work));
         self.changed.notify_waiters();
     }
 
@@ -122,7 +127,7 @@ impl Events {
         self.changed.notify_waiters();
     }
 
-    async fn next(&self) -> Option<TaskEvent> {
+    async fn next(&self) -> Option<(TaskEvent, bool)> {
         let started = self.epoch.load(Ordering::SeqCst);
         loop {
             let mut waiting = pin!(self.changed.notified());
@@ -168,14 +173,77 @@ impl NativeBackgroundFetch {
         let (fetch, events) = this.with(|native| (native.fetch.clone(), native.events.clone()));
         let config = to_fetch_config(config.unwrap_or_default())?;
         let status = fetch
-            .configure(config, move |event| events.push(event))
+            .configure(config, move |event| events.push(event, false))
             .map_err(into_js)?;
         Ok(i32::from(status.as_int()))
     }
 
     pub async fn next_event(this: Instance<Self>) -> Result<Option<NativeTaskEvent>, JsError> {
         let events = this.with(|native| native.events.clone());
-        Ok(events.next().await.map(native_event))
+        Ok(events
+            .next()
+            .await
+            .map(|(event, work)| native_event(event, work)))
+    }
+
+    pub async fn execute(this: Instance<Self>) -> Result<(), JsError> {
+        let (work, events) = this.with(|native| (native.work.clone(), native.events.clone()));
+        let timeouts = events.clone();
+        work.execute_with_timeout(
+            move |event| {
+                events.push(event, true);
+                TaskResult::Pending
+            },
+            move |event| timeouts.push(event, true),
+        )
+        .map_err(into_js)
+    }
+
+    pub async fn finish_with_result(
+        this: Instance<Self>,
+        task_id: String,
+        result: String,
+    ) -> Result<(), JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        fetch
+            .finish_with_result(&task_id, task_result(&result)?)
+            .map_err(into_js)
+    }
+
+    pub async fn start_foreground(
+        this: Instance<Self>,
+        title: String,
+        text: Option<String>,
+        kind: Option<String>,
+    ) -> Result<(), JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        let options = ForegroundOptions {
+            title,
+            text: text.unwrap_or_default(),
+            kind: foreground_type(kind.as_deref())?,
+        };
+        fetch.start_foreground(options).map_err(into_js)
+    }
+
+    pub async fn stop_foreground(this: Instance<Self>) -> Result<(), JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        fetch.stop_foreground().map_err(into_js)
+    }
+
+    pub async fn remove_persistent(this: Instance<Self>) -> Result<(), JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        fetch.remove_persistent().map_err(into_js)
+    }
+
+    pub async fn launched_in_background(this: Instance<Self>) -> Result<bool, JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        Ok(fetch.launched_in_background())
+    }
+
+    pub async fn stay_open(this: Instance<Self>) -> Result<(), JsError> {
+        let fetch = this.with(|native| native.fetch.clone());
+        fetch.stay_open();
+        Ok(())
     }
 
     pub async fn start(this: Instance<Self>) -> Result<i32, JsError> {
@@ -351,6 +419,26 @@ fn backoff_policy(value: Option<&str>) -> Result<Option<BackoffPolicy>, JsError>
     }
 }
 
+fn task_result(value: &str) -> Result<TaskResult, JsError> {
+    match value {
+        "success" => Ok(TaskResult::Success),
+        "failure" => Ok(TaskResult::Failure),
+        "retry" => Ok(TaskResult::Retry),
+        "pending" => Ok(TaskResult::Pending),
+        _ => Err(invalid(
+            "result must be \"success\", \"failure\", \"retry\" or \"pending\"",
+        )),
+    }
+}
+
+fn foreground_type(value: Option<&str>) -> Result<ForegroundType, JsError> {
+    match value {
+        None | Some("shortService") => Ok(ForegroundType::ShortService),
+        Some("dataSync") => Ok(ForegroundType::DataSync),
+        Some(_) => Err(invalid("type must be \"shortService\" or \"dataSync\"")),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn constraints(
     battery: Option<bool>,
@@ -382,7 +470,9 @@ fn constraints(
 fn duration_ms(value: Option<f64>) -> Result<Option<Duration>, JsError> {
     match value {
         None => Ok(None),
-        Some(ms) if ms.is_finite() && ms >= 0.0 => Ok(Some(Duration::from_millis(ms as u64))),
+        Some(ms) if ms.is_finite() && ms >= 0.0 => {
+            Ok(Some(Duration::from_millis(ms.ceil() as u64)))
+        }
         Some(_) => Err(invalid("a millisecond value cannot be negative or NaN")),
     }
 }
@@ -390,10 +480,9 @@ fn duration_ms(value: Option<f64>) -> Result<Option<Duration>, JsError> {
 fn interval_minutes(minutes: Option<f64>) -> Result<Duration, JsError> {
     match minutes {
         None => Ok(FetchConfig::default().minimum_fetch_interval),
-        Some(m) if m.is_finite() && m >= 0.0 => Ok(Duration::from_secs_f64(m * 60.0)),
-        Some(_) => Err(invalid(
-            "minimumFetchIntervalMinutes cannot be negative or NaN",
-        )),
+        Some(m) => Duration::try_from_secs_f64(m * 60.0).map_err(|_| {
+            invalid("minimumFetchIntervalMinutes cannot be negative, NaN or too large")
+        }),
     }
 }
 
@@ -446,6 +535,8 @@ fn to_one_off_options(native: NativeOneOffOptions) -> Result<OneOffOptions, JsEr
         backoff_policy: backoff_policy(native.backoff_policy.as_deref())?,
         backoff_policy_delay: duration_ms(native.backoff_policy_delay_ms)?,
         tag: native.tag,
+        stop_on_terminate: native.stop_on_terminate,
+        start_on_boot: native.start_on_boot,
     })
 }
 
@@ -468,6 +559,8 @@ fn to_periodic_options(native: NativePeriodicOptions) -> Result<PeriodicOptions,
         backoff_policy: backoff_policy(native.backoff_policy.as_deref())?,
         backoff_policy_delay: duration_ms(native.backoff_policy_delay_ms)?,
         tag: native.tag,
+        stop_on_terminate: native.stop_on_terminate,
+        start_on_boot: native.start_on_boot,
     })
 }
 
@@ -519,11 +612,12 @@ fn input_object(input: Input) -> JsonValue {
     )
 }
 
-fn native_event(event: TaskEvent) -> NativeTaskEvent {
+fn native_event(event: TaskEvent, work: bool) -> NativeTaskEvent {
     NativeTaskEvent {
         task_id: event.task_id,
         timed_out: event.timed_out,
         input: input_object(event.input),
+        work,
     }
 }
 
@@ -683,6 +777,8 @@ mod tests {
             backoff_policy_delay_ms: Some(250.0),
             tag: Some("uploads".to_owned()),
             input: None,
+            stop_on_terminate: Some(false),
+            start_on_boot: Some(true),
         })
         .unwrap();
         assert_eq!(
@@ -701,6 +797,8 @@ mod tests {
                 backoff_policy: Some(BackoffPolicy::Exponential),
                 backoff_policy_delay: Some(Duration::from_millis(250)),
                 tag: Some("uploads".to_owned()),
+                stop_on_terminate: Some(false),
+                start_on_boot: Some(true),
             }
         );
 
@@ -745,6 +843,42 @@ mod tests {
         assert_eq!(
             replaced.existing_periodic_work_policy,
             Some(ExistingPeriodicWorkPolicy::Replace)
+        );
+    }
+
+    #[test]
+    fn an_interval_too_large_for_a_duration_is_refused_not_panicked_on() {
+        for minutes in [1e300, f64::INFINITY, f64::NAN, -1.0] {
+            assert_eq!(
+                interval_minutes(Some(minutes)).unwrap_err().code(),
+                Some("ERR_BACKGROUND_INVALID_ARGUMENT")
+            );
+        }
+    }
+
+    #[test]
+    fn a_fraction_of_a_millisecond_is_not_rounded_down_to_a_zero_period() {
+        assert_eq!(
+            duration_ms(Some(0.5)).unwrap(),
+            Some(Duration::from_millis(1))
+        );
+        assert_eq!(duration_ms(Some(0.0)).unwrap(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn result_and_foreground_type_strings_are_checked() {
+        assert_eq!(task_result("retry").unwrap(), TaskResult::Retry);
+        assert_eq!(
+            task_result("done").unwrap_err().code(),
+            Some("ERR_BACKGROUND_INVALID_ARGUMENT")
+        );
+        assert_eq!(
+            foreground_type(Some("dataSync")).unwrap(),
+            ForegroundType::DataSync
+        );
+        assert_eq!(
+            foreground_type(Some("camera")).unwrap_err().code(),
+            Some("ERR_BACKGROUND_INVALID_ARGUMENT")
         );
     }
 
@@ -839,11 +973,15 @@ mod tests {
 
     #[test]
     fn an_event_reads_back_with_its_input_as_an_object() {
-        let event = native_event(TaskEvent {
-            task_id: "sync".to_owned(),
-            timed_out: true,
-            input: vec![("n".to_owned(), InputValue::Int(7))],
-        });
+        let event = native_event(
+            TaskEvent {
+                task_id: "sync".to_owned(),
+                timed_out: true,
+                input: vec![("n".to_owned(), InputValue::Int(7))],
+            },
+            true,
+        );
+        assert!(event.work);
         assert_eq!(event.task_id, "sync");
         assert!(event.timed_out);
         assert_eq!(
@@ -863,10 +1001,10 @@ mod tests {
     #[tokio::test]
     async fn events_come_out_in_the_order_the_handler_got_them() {
         let events = Events::default();
-        events.push(event("a"));
-        events.push(event("b"));
-        assert_eq!(events.next().await.unwrap().task_id, "a");
-        assert_eq!(events.next().await.unwrap().task_id, "b");
+        events.push(event("a"), false);
+        events.push(event("b"), false);
+        assert_eq!(events.next().await.unwrap().0.task_id, "a");
+        assert_eq!(events.next().await.unwrap().0.task_id, "b");
     }
 
     #[tokio::test]
@@ -877,8 +1015,8 @@ mod tests {
             async move { events.next().await }
         });
         tokio::task::yield_now().await;
-        events.push(event("late"));
-        assert_eq!(reader.await.unwrap().unwrap().task_id, "late");
+        events.push(event("late"), false);
+        assert_eq!(reader.await.unwrap().unwrap().0.task_id, "late");
     }
 
     #[tokio::test]
@@ -892,10 +1030,10 @@ mod tests {
         events.stop();
         assert_eq!(reader.await.unwrap(), None);
 
-        events.push(event("stale"));
+        events.push(event("stale"), false);
         events.stop();
-        events.push(event("fresh"));
-        assert_eq!(events.next().await.unwrap().task_id, "fresh");
+        events.push(event("fresh"), false);
+        assert_eq!(events.next().await.unwrap().0.task_id, "fresh");
     }
 
     #[tokio::test]
@@ -905,10 +1043,10 @@ mod tests {
         let events = Arc::new(Events::default());
         let sink = events.clone();
         fetch
-            .configure(FetchConfig::default(), move |event| sink.push(event))
+            .configure(FetchConfig::default(), move |event| sink.push(event, false))
             .unwrap();
         backend.emit("task-1", false, vec![("n".to_owned(), InputValue::Int(1))]);
-        let got = events.next().await.unwrap();
+        let (got, _) = events.next().await.unwrap();
         assert_eq!(got.task_id, "task-1");
         assert_eq!(got.input, vec![("n".to_owned(), InputValue::Int(1))]);
     }

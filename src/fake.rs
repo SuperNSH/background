@@ -4,9 +4,9 @@ use std::{
 };
 
 use crate::{
-    backend::{Backend, BackendFuture, CancelBy, TaskEvent, TaskHandler, WorkRequest},
+    backend::{Backend, BackendFuture, CancelBy, TaskEvent, TaskHandler, WorkHandler, WorkRequest},
     error::BackgroundError,
-    options::{FetchConfig, Status, TaskConfig, WorkInfo},
+    options::{FetchConfig, ForegroundOptions, Status, TaskConfig, TaskResult, WorkInfo},
 };
 
 #[derive(Clone)]
@@ -34,6 +34,14 @@ struct FakeState {
     finishes: usize,
     registers: usize,
     cancels: usize,
+    worker: Option<WorkHandler>,
+    on_timeout: Option<TaskHandler>,
+    last_result: Option<TaskResult>,
+    foreground: Option<ForegroundOptions>,
+    foreground_error: Option<BackgroundError>,
+    removals: usize,
+    launched_in_background: bool,
+    stayed_open: bool,
 }
 
 impl Default for FakeBackend {
@@ -65,6 +73,14 @@ impl FakeBackend {
                 finishes: 0,
                 registers: 0,
                 cancels: 0,
+                worker: None,
+                on_timeout: None,
+                last_result: None,
+                foreground: None,
+                foreground_error: None,
+                removals: 0,
+                launched_in_background: false,
+                stayed_open: false,
             })),
         }
     }
@@ -148,6 +164,42 @@ impl FakeBackend {
         }
     }
 
+    pub fn emit_work(&self, event: TaskEvent) -> Option<TaskResult> {
+        if event.timed_out {
+            let on_timeout = self.lock().on_timeout.clone();
+            if let Some(on_timeout) = on_timeout {
+                on_timeout(event);
+            }
+            return None;
+        }
+        let worker = self.lock().worker.clone();
+        worker.map(|worker| worker(event))
+    }
+
+    pub fn last_result(&self) -> Option<TaskResult> {
+        self.lock().last_result
+    }
+
+    pub fn foreground(&self) -> Option<ForegroundOptions> {
+        self.lock().foreground.clone()
+    }
+
+    pub fn set_foreground_error(&self, error: Option<BackgroundError>) {
+        self.lock().foreground_error = error;
+    }
+
+    pub fn removals(&self) -> usize {
+        self.lock().removals
+    }
+
+    pub fn set_launched_in_background(&self, launched: bool) {
+        self.lock().launched_in_background = launched;
+    }
+
+    pub fn stayed_open(&self) -> bool {
+        self.lock().stayed_open
+    }
+
     pub fn has_handler(&self) -> bool {
         self.lock().handler.is_some()
     }
@@ -220,6 +272,63 @@ impl Backend for FakeBackend {
             state.finishes += 1;
         }
         Box::pin(ready(Ok(())))
+    }
+
+    fn execute(
+        &self,
+        handler: WorkHandler,
+        on_timeout: Option<TaskHandler>,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        {
+            let mut state = self.lock();
+            state.worker = Some(handler);
+            state.on_timeout = on_timeout;
+        }
+        Box::pin(ready(Ok(())))
+    }
+
+    fn finish_with_result(
+        &self,
+        _task_id: &str,
+        result: TaskResult,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        let mut state = self.lock();
+        state.finishes += 1;
+        state.last_result = Some(result);
+        Box::pin(ready(Ok(())))
+    }
+
+    fn start_foreground(
+        &self,
+        options: ForegroundOptions,
+    ) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        let mut state = self.lock();
+        let answer = match state.foreground_error.take() {
+            Some(error) => Err(error),
+            None => {
+                state.foreground = Some(options);
+                Ok(())
+            }
+        };
+        Box::pin(ready(answer))
+    }
+
+    fn stop_foreground(&self) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        self.lock().foreground = None;
+        Box::pin(ready(Ok(())))
+    }
+
+    fn remove_persistent(&self) -> BackendFuture<'_, Result<(), BackgroundError>> {
+        self.lock().removals += 1;
+        Box::pin(ready(Ok(())))
+    }
+
+    fn launched_in_background(&self) -> bool {
+        self.lock().launched_in_background
+    }
+
+    fn stay_open(&self) {
+        self.lock().stayed_open = true;
     }
 
     fn register(&self, request: WorkRequest) -> BackendFuture<'_, Result<(), BackgroundError>> {

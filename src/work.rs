@@ -1,9 +1,9 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::{
-    backend::{Backend, CancelBy, WorkKind, WorkRequest, resolve_now},
+    backend::{Backend, CancelBy, TaskEvent, WorkKind, WorkRequest, resolve_now},
     error::{BackgroundError, ErrorKind},
-    options::{ExistingPeriodicWorkPolicy, ExistingWorkPolicy, WorkInfo},
+    options::{ExistingPeriodicWorkPolicy, ExistingWorkPolicy, TaskResult, WorkInfo},
 };
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -15,6 +15,8 @@ pub struct OneOffOptions {
     pub backoff_policy: Option<crate::options::BackoffPolicy>,
     pub backoff_policy_delay: Option<std::time::Duration>,
     pub tag: Option<String>,
+    pub stop_on_terminate: Option<bool>,
+    pub start_on_boot: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -28,6 +30,8 @@ pub struct PeriodicOptions {
     pub backoff_policy: Option<crate::options::BackoffPolicy>,
     pub backoff_policy_delay: Option<std::time::Duration>,
     pub tag: Option<String>,
+    pub stop_on_terminate: Option<bool>,
+    pub start_on_boot: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -59,6 +63,24 @@ impl Workmanager {
         }
     }
 
+    pub fn execute(
+        &self,
+        handler: impl Fn(TaskEvent) -> TaskResult + Send + Sync + 'static,
+    ) -> Result<(), BackgroundError> {
+        resolve_now(self.backend.execute(Arc::new(handler), None))
+    }
+
+    pub fn execute_with_timeout(
+        &self,
+        handler: impl Fn(TaskEvent) -> TaskResult + Send + Sync + 'static,
+        on_timeout: impl Fn(TaskEvent) + Send + Sync + 'static,
+    ) -> Result<(), BackgroundError> {
+        resolve_now(
+            self.backend
+                .execute(Arc::new(handler), Some(Arc::new(on_timeout))),
+        )
+    }
+
     pub fn register_one_off_task(
         &self,
         unique_name: &str,
@@ -76,6 +98,8 @@ impl Workmanager {
             backoff_policy,
             backoff_policy_delay,
             tag,
+            stop_on_terminate,
+            start_on_boot,
         } = options;
         let request = WorkRequest {
             kind: WorkKind::OneOff,
@@ -91,6 +115,8 @@ impl Workmanager {
             backoff_policy,
             backoff_policy_delay,
             tag,
+            stop_on_terminate,
+            start_on_boot,
         };
         resolve_now(self.backend.register(request))
     }
@@ -104,6 +130,12 @@ impl Workmanager {
         if unique_name.trim().is_empty() || task_name.trim().is_empty() {
             return Err(BackgroundError::new(ErrorKind::InvalidArgument));
         }
+        if options
+            .frequency
+            .is_some_and(|frequency| frequency.is_zero())
+        {
+            return Err(BackgroundError::new(ErrorKind::InvalidArgument));
+        }
         let PeriodicOptions {
             frequency,
             flex_interval,
@@ -114,6 +146,8 @@ impl Workmanager {
             backoff_policy,
             backoff_policy_delay,
             tag,
+            stop_on_terminate,
+            start_on_boot,
         } = options;
         let request = WorkRequest {
             kind: WorkKind::Periodic,
@@ -129,6 +163,8 @@ impl Workmanager {
             backoff_policy,
             backoff_policy_delay,
             tag,
+            stop_on_terminate,
+            start_on_boot,
         };
         resolve_now(self.backend.register(request))
     }
@@ -217,6 +253,8 @@ mod tests {
                 backoff_policy: Some(BackoffPolicy::Linear),
                 backoff_policy_delay: Some(Duration::from_secs(10)),
                 tag: Some("uploads".to_owned()),
+                stop_on_terminate: None,
+                start_on_boot: None,
             },
         )
         .unwrap();
@@ -272,6 +310,29 @@ mod tests {
             Some(ExistingPeriodicWorkPolicy::Update)
         );
         assert_eq!(request.existing_work_policy, None);
+    }
+
+    #[test]
+    fn a_timeout_goes_to_its_own_handler() {
+        let (work, backend) = manager();
+        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (first, second) = (ran.clone(), ran.clone());
+        work.execute_with_timeout(
+            move |_| {
+                first.lock().unwrap().push("work");
+                TaskResult::Success
+            },
+            move |_| second.lock().unwrap().push("timeout"),
+        )
+        .unwrap();
+        let event = |timed_out| TaskEvent {
+            task_id: "sync".to_owned(),
+            timed_out,
+            input: Vec::new(),
+        };
+        assert_eq!(backend.emit_work(event(true)), None);
+        assert_eq!(backend.emit_work(event(false)), Some(TaskResult::Success));
+        assert_eq!(*ran.lock().unwrap(), ["timeout", "work"]);
     }
 
     #[test]

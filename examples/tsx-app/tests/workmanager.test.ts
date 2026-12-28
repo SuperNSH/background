@@ -148,3 +148,64 @@ test("isScheduledByUniqueName and getWorkInfo answer from the backend", async ()
     code: "ERR_BACKGROUND_INVALID_ARGUMENT",
   });
 });
+
+const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("execute finishes each run with what the handler made of it", async () => {
+  const backend = memoryBackend();
+  const work = new Workmanager({ backend });
+  await work.execute((event) => {
+    if (event.taskId === "broken") throw new Error("boom");
+    if (event.taskId === "later") return "pending";
+    if (event.taskId === "again") return "retry";
+  });
+
+  const run = async (taskId: string, timedOut = false) => {
+    backend.emitWork({ taskId, timedOut, input: {} });
+    await settled();
+    return [backend.finishes(), backend.lastResult()];
+  };
+  expect(await run("plain")).toEqual([1, "success"]);
+  expect(await run("again")).toEqual([2, "retry"]);
+  expect(await run("broken")).toEqual([3, "failure"]);
+  expect(await run("later")).toEqual([3, "failure"]);
+  expect(await run("plain", true)).toEqual([3, "failure"]);
+});
+
+test("a run that timed out goes to the timeout handler and is not executed again", async () => {
+  const backend = memoryBackend();
+  const work = new Workmanager({ backend });
+  const ran: string[] = [];
+  const expired: string[] = [];
+  await work.execute(
+    (event) => {
+      ran.push(event.taskId);
+    },
+    (event) => {
+      expired.push(event.taskId);
+    },
+  );
+
+  backend.emitWork({ taskId: "slow", timedOut: true, input: {} });
+  await settled();
+  expect([ran, expired, backend.finishes()]).toEqual([[], ["slow"], 0]);
+
+  await work.execute((event) => {
+    ran.push(event.taskId);
+  });
+  backend.emitWork({ taskId: "slow", timedOut: true, input: {} });
+  await settled();
+  expect([ran, expired]).toEqual([[], ["slow"]]);
+});
+
+test("a zero frequency rejects, and the persistence options reach the backend", async () => {
+  const backend = memoryBackend();
+  const work = new Workmanager({ backend });
+
+  await expect(work.registerPeriodicTask("spin", "task", { frequencyMs: 0 })).rejects.toMatchObject({
+    code: "ERR_BACKGROUND_INVALID_ARGUMENT",
+  });
+  expect(backend.registers()).toBe(0);
+  await work.registerOneOffTask("kept", "task", { stopOnTerminate: false, startOnBoot: true });
+  expect(backend.lastRequest()).toMatchObject({ stopOnTerminate: false, startOnBoot: true });
+});

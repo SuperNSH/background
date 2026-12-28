@@ -11,9 +11,11 @@ import {
   STATUS_DENIED,
   STATUS_RESTRICTED,
   type FetchConfig,
+  type ForegroundOptions,
   type Status,
   type TaskConfig,
   type TaskEvent,
+  type TaskResult,
 } from "./options";
 import { rustBackend } from "./rust";
 
@@ -30,8 +32,8 @@ export class BackgroundFetch {
 
   private readonly backend: BackgroundBackend;
   private configured = false;
-  private onEvent: ((taskId: string) => void) | null = null;
-  private onTimeout: ((taskId: string) => void) | null = null;
+  private onEvent: ((taskId: string, event: TaskEvent) => void) | null = null;
+  private onTimeout: ((taskId: string, event: TaskEvent) => void) | null = null;
 
   constructor(options: { backend?: BackgroundBackend } = {}) {
     this.backend = options.backend ?? rustBackend();
@@ -39,8 +41,8 @@ export class BackgroundFetch {
 
   configure(
     config: FetchConfig,
-    onEvent: (taskId: string) => void,
-    onTimeout?: (taskId: string) => void,
+    onEvent: (taskId: string, event: TaskEvent) => void,
+    onTimeout?: (taskId: string, event: TaskEvent) => void,
   ): Promise<Status> {
     const minutes = config.minimumFetchIntervalMinutes;
     if (minutes !== undefined && !(minutes > 0)) {
@@ -81,7 +83,7 @@ export class BackgroundFetch {
     if (!this.configured) {
       return Promise.reject(new BackgroundError("ERR_BACKGROUND_NOT_CONFIGURED"));
     }
-    if (config.taskId.trim() === "") {
+    if (config.taskId.trim() === "" || (config.periodic === true && !(config.delayMs > 0))) {
       return Promise.reject(new BackgroundError("ERR_BACKGROUND_INVALID_ARGUMENT"));
     }
     return this.backend.scheduleTask(config);
@@ -91,8 +93,35 @@ export class BackgroundFetch {
     return this.backend.finish(taskId);
   }
 
+  finishWithResult(taskId: string, result: TaskResult): Promise<void> {
+    return this.backend.finishWithResult(taskId, result);
+  }
+
+  startForeground(options: ForegroundOptions): Promise<void> {
+    if (options.title.trim() === "") {
+      return Promise.reject(new BackgroundError("ERR_BACKGROUND_INVALID_ARGUMENT"));
+    }
+    return this.backend.startForeground(options);
+  }
+
+  stopForeground(): Promise<void> {
+    return this.backend.stopForeground();
+  }
+
+  removePersistent(): Promise<void> {
+    return this.backend.removePersistent();
+  }
+
+  launchedInBackground(): Promise<boolean> {
+    return this.backend.launchedInBackground();
+  }
+
+  stayOpen(): Promise<void> {
+    return this.backend.stayOpen();
+  }
+
   private readonly dispatch = (event: TaskEvent): void => {
-    if (event.timedOut) this.onTimeout?.(event.taskId);
-    else this.onEvent?.(event.taskId);
+    if (event.timedOut) this.onTimeout?.(event.taskId, event);
+    else this.onEvent?.(event.taskId, event);
   };
 }

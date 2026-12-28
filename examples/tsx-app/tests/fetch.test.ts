@@ -146,3 +146,49 @@ test("the constants keep the references' values", () => {
   expect(NETWORK_TYPE_CELLULAR).toBe(4);
   expect(FETCH_TASK_ID).toBe("flutter_background_fetch");
 });
+
+test("the handler gets the event with its input", async () => {
+  const backend = memoryBackend();
+  const fetch = new BackgroundFetch({ backend });
+  const inputs: unknown[] = [];
+
+  await fetch.configure({}, (_, event) => inputs.push(event.input));
+  backend.emit({ taskId: "task-1", timedOut: false, input: { count: 2 } });
+  expect(inputs).toEqual([{ count: 2 }]);
+});
+
+test("a periodic task with no period rejects without touching the backend", async () => {
+  const backend = memoryBackend();
+  const fetch = new BackgroundFetch({ backend });
+  await fetch.configure({}, () => {});
+
+  await expect(fetch.scheduleTask({ taskId: "spin", delayMs: 0, periodic: true })).rejects.toMatchObject({
+    code: "ERR_BACKGROUND_INVALID_ARGUMENT",
+  });
+  expect(backend.schedules()).toBe(0);
+});
+
+test("foreground work, results, removal and staying open pass through", async () => {
+  const backend = memoryBackend();
+  const fetch = new BackgroundFetch({ backend });
+
+  await expect(fetch.startForeground({ title: "  " })).rejects.toMatchObject({
+    code: "ERR_BACKGROUND_INVALID_ARGUMENT",
+  });
+  await fetch.startForeground({ title: "Uploading", type: "dataSync" });
+  expect(backend.foreground()).toEqual({ title: "Uploading", type: "dataSync" });
+  await fetch.stopForeground();
+  expect(backend.foreground()).toBeNull();
+  backend.setForegroundError("ERR_BACKGROUND_NOT_AVAILABLE");
+  await expect(fetch.startForeground({ title: "Uploading" })).rejects.toMatchObject({
+    code: "ERR_BACKGROUND_NOT_AVAILABLE",
+  });
+
+  await fetch.finishWithResult("task-1", "retry");
+  expect(backend.lastResult()).toBe("retry");
+  await fetch.removePersistent();
+  expect(backend.removals()).toBe(1);
+  await expect(fetch.launchedInBackground()).resolves.toBe(false);
+  await fetch.stayOpen();
+  expect(backend.stayedOpen()).toBe(true);
+});

@@ -12,6 +12,16 @@ export type ExistingPeriodicWorkPolicy = "keep" | "update" | "replace";
 
 export type BackoffPolicy = "linear" | "exponential";
 
+export type TaskResult = "success" | "failure" | "retry" | "pending";
+
+export type ForegroundType = "shortService" | "dataSync";
+
+export interface ForegroundOptions {
+  title: string;
+  text?: string;
+  type?: ForegroundType;
+}
+
 export type InputValue = boolean | number | string;
 
 export type Input = Record<string, InputValue>;
@@ -82,6 +92,8 @@ export interface OneOffOptions {
   backoffPolicy?: BackoffPolicy;
   backoffPolicyDelayMs?: number;
   tag?: string;
+  stopOnTerminate?: boolean;
+  startOnBoot?: boolean;
 }
 
 export interface PeriodicOptions {
@@ -94,6 +106,8 @@ export interface PeriodicOptions {
   backoffPolicy?: BackoffPolicy;
   backoffPolicyDelayMs?: number;
   tag?: string;
+  stopOnTerminate?: boolean;
+  startOnBoot?: boolean;
 }
 
 export interface TaskEvent {
@@ -118,4 +132,6 @@ export interface WorkRequest {
   backoffPolicy?: BackoffPolicy;
   backoffPolicyDelayMs?: number;
   tag?: string;
+  stopOnTerminate?: boolean;
+  startOnBoot?: boolean;
 }

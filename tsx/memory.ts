@@ -1,6 +1,14 @@
 import type { BackgroundBackend } from "./backend";
 import { BackgroundError, type BackgroundErrorCode } from "./errors";
-import type { FetchConfig, Status, TaskEvent, WorkInfo, WorkRequest } from "./options";
+import type {
+  FetchConfig,
+  ForegroundOptions,
+  Status,
+  TaskEvent,
+  TaskResult,
+  WorkInfo,
+  WorkRequest,
+} from "./options";
 
 export interface MemoryBackendConfig {
   status?: Status;
@@ -31,6 +39,13 @@ export interface MemoryBackend extends BackgroundBackend {
   hasHandler(): boolean;
   lastConfig(): FetchConfig | undefined;
   lastRequest(): WorkRequest | undefined;
+  emitWork(event: TaskEvent): void;
+  lastResult(): TaskResult | undefined;
+  foreground(): ForegroundOptions | null;
+  setForegroundError(code: BackgroundErrorCode): void;
+  removals(): number;
+  setLaunchedInBackground(launched: boolean): void;
+  stayedOpen(): boolean;
 }
 
 export function memoryBackend(config: MemoryBackendConfig = {}): MemoryBackend {
@@ -53,8 +68,53 @@ export function memoryBackend(config: MemoryBackendConfig = {}): MemoryBackend {
   let finishes = 0;
   let registers = 0;
   let cancels = 0;
+  let worker: ((event: TaskEvent) => void) | null = null;
+  let lastResult: TaskResult | undefined;
+  let foreground: ForegroundOptions | null = null;
+  let foregroundCode: BackgroundErrorCode | undefined;
+  let removals = 0;
+  let launched = false;
+  let stayedOpen = false;
 
   return {
+    execute: async (onWork: (event: TaskEvent) => void) => {
+      worker = onWork;
+    },
+    finishWithResult: async (_taskId: string, result: TaskResult) => {
+      finishes += 1;
+      lastResult = result;
+    },
+    startForeground: async (options: ForegroundOptions) => {
+      if (foregroundCode !== undefined) {
+        const code = foregroundCode;
+        foregroundCode = undefined;
+        throw new BackgroundError(code);
+      }
+      foreground = options;
+    },
+    stopForeground: async () => {
+      foreground = null;
+    },
+    removePersistent: async () => {
+      removals += 1;
+    },
+    launchedInBackground: async () => launched,
+    stayOpen: async () => {
+      stayedOpen = true;
+    },
+    emitWork: (event) => {
+      worker?.(event);
+    },
+    lastResult: () => lastResult,
+    foreground: () => foreground,
+    setForegroundError: (code) => {
+      foregroundCode = code;
+    },
+    removals: () => removals,
+    setLaunchedInBackground: (next) => {
+      launched = next;
+    },
+    stayedOpen: () => stayedOpen,
     status: async () => status,
     configure: async (nextConfig: FetchConfig, onTask: (event: TaskEvent) => void) => {
       configures += 1;

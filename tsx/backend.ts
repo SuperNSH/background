@@ -1,4 +1,14 @@
-import type { CancelBy, FetchConfig, Status, TaskConfig, TaskEvent, WorkInfo, WorkRequest } from "./options";
+import type {
+  CancelBy,
+  FetchConfig,
+  ForegroundOptions,
+  Status,
+  TaskConfig,
+  TaskEvent,
+  TaskResult,
+  WorkInfo,
+  WorkRequest,
+} from "./options";
 
 export interface BackgroundBackend {
   status(): Promise<Status>;
@@ -11,4 +21,11 @@ export interface BackgroundBackend {
   isScheduled(uniqueName: string): Promise<boolean>;
   workInfo(uniqueName: string): Promise<WorkInfo | null>;
   cancel(by: CancelBy): Promise<void>;
+  execute(onWork: (event: TaskEvent) => void): Promise<void>;
+  finishWithResult(taskId: string, result: TaskResult): Promise<void>;
+  startForeground(options: ForegroundOptions): Promise<void>;
+  stopForeground(): Promise<void>;
+  removePersistent(): Promise<void>;
+  launchedInBackground(): Promise<boolean>;
+  stayOpen(): Promise<void>;
 }

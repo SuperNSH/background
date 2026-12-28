@@ -1,6 +1,13 @@
 import type { BackgroundBackend } from "./backend";
 import { BackgroundError } from "./errors";
-import type { OneOffOptions, PeriodicOptions, WorkInfo, WorkRequest } from "./options";
+import type {
+  OneOffOptions,
+  PeriodicOptions,
+  TaskEvent,
+  TaskResult,
+  WorkInfo,
+  WorkRequest,
+} from "./options";
 import { rustBackend } from "./rust";
 
 export class Workmanager {
@@ -8,6 +15,46 @@ export class Workmanager {
 
   constructor(options: { backend?: BackgroundBackend } = {}) {
     this.backend = options.backend ?? rustBackend();
+  }
+
+  async execute(
+    handler: (event: TaskEvent) => TaskResult | void | Promise<TaskResult | void>,
+    onTimeout?: (event: TaskEvent) => void | Promise<void>,
+  ): Promise<void> {
+    await this.backend.execute((event) => {
+      if (event.timedOut) void this.expire(onTimeout, event);
+      else void this.perform(handler, event);
+    });
+  }
+
+  private async expire(
+    onTimeout: ((event: TaskEvent) => void | Promise<void>) | undefined,
+    event: TaskEvent,
+  ): Promise<void> {
+    try {
+      await onTimeout?.(event);
+    } catch (error: unknown) {
+      console.error(`[Workmanager] the timeout handler for ${event.taskId} failed: ${String(error)}`);
+    }
+  }
+
+  private async perform(
+    handler: (event: TaskEvent) => TaskResult | void | Promise<TaskResult | void>,
+    event: TaskEvent,
+  ): Promise<void> {
+    let result: TaskResult;
+    try {
+      result = (await handler(event)) ?? "success";
+    } catch (error: unknown) {
+      console.error(`[Workmanager] the handler for ${event.taskId} failed: ${String(error)}`);
+      result = "failure";
+    }
+    if (result === "pending") return;
+    try {
+      await this.backend.finishWithResult(event.taskId, result);
+    } catch (error: unknown) {
+      console.error(`[Workmanager] could not finish ${event.taskId}: ${String(error)}`);
+    }
   }
 
   async registerOneOffTask(uniqueName: string, taskName: string, options: OneOffOptions = {}): Promise<void> {
@@ -23,12 +70,17 @@ export class Workmanager {
       backoffPolicy: options.backoffPolicy,
       backoffPolicyDelayMs: options.backoffPolicyDelayMs,
       tag: options.tag,
+      stopOnTerminate: options.stopOnTerminate,
+      startOnBoot: options.startOnBoot,
     };
     await this.backend.register(request);
   }
 
   async registerPeriodicTask(uniqueName: string, taskName: string, options: PeriodicOptions = {}): Promise<void> {
     this.checkNames(uniqueName, taskName);
+    if (options.frequencyMs !== undefined && !(options.frequencyMs > 0)) {
+      throw new BackgroundError("ERR_BACKGROUND_INVALID_ARGUMENT");
+    }
     const request: WorkRequest = {
       kind: "periodic",
       uniqueName,
@@ -42,6 +94,8 @@ export class Workmanager {
       backoffPolicy: options.backoffPolicy,
       backoffPolicyDelayMs: options.backoffPolicyDelayMs,
       tag: options.tag,
+      stopOnTerminate: options.stopOnTerminate,
+      startOnBoot: options.startOnBoot,
     };
     await this.backend.register(request);
   }
