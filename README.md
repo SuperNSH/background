@@ -51,7 +51,7 @@ Add the crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nsh-background = "0.5"
+nsh-background = "0.6"
 ```
 
 ```rust
