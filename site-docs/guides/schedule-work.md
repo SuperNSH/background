@@ -102,7 +102,7 @@ pub fn schedule_cleanup() {
 }
 ```
 
-Registering a name that is still live keeps the old entry when the policy is `keep` or unset. Any other policy, including `append` and `update`, replaces it.
+Registering a name that is still live keeps the old entry when the policy is `keep` or unset. `replace` starts the new request on its own delay, `update` swaps the request under the same name and keeps its scheduled time, and `append` queues the new request to run after the current one finishes.
 
 ## Cancel and inspect
 
@@ -130,6 +130,10 @@ pub fn cancel_sync() -> Result<(), BackgroundError> {
 ```
 
 `stop` on `BackgroundFetch` with no task id stops the fetch timer, scheduled tasks and all work. With a task id it stops only that scheduled task.
+
+## On the web
+
+The snippets above pass `rustBackend()` explicitly. In a browser, omit `backend` to use the default `webBackend()`, or import `webBackend` from `nsh-background` and pass it; `rustBackend()` on wasm32 remains unsupported. Everything `webBackend()` schedules runs only while the page is open. Jobs, work records and input are stored in `localStorage`, overdue work runs when the app is opened again and a handler is configured, and retries back off as on the in-process engine. Open tabs take a Web Lock around each tick so a due job fires once; its event goes to the handler in the tab that takes the tick. `status` answers `restricted`, `startForeground` rejects with `ERR_BACKGROUND_NOT_AVAILABLE`, and `removePersistent` clears the store. There is no service worker, Periodic Background Sync, Background Sync or push support.
 
 ## Test without timers
 

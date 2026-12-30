@@ -10,7 +10,7 @@ What it does:
 - Keeps work input as booleans, numbers and strings, and returns it on the event the work fires.
 - Reports failures with stable codes such as `ERR_BACKGROUND_NOT_CONFIGURED` or `ERR_BACKGROUND_INVALID_ARGUMENT`.
 
-The engine is in-process: tasks run on timers the app owns, with the platform's floors, while the process lives. Native OS schedulers are not integrated yet, and web is an unsupported target.
+The engine is in-process: tasks run on timers the app owns, with the platform's floors, while the process lives. On the web, TSX apps use a browser backend whose timers run only while the page is open: jobs are kept in `localStorage` and tabs share a Web Lock. Rust code on wasm32 is still unsupported. Native OS schedulers are not integrated yet.
 
 `docs/parity.md` lists every reference name and what it does here. `docs/decisions.md` says why each choice was made.
 
@@ -24,11 +24,11 @@ nsh add nsh-background
 
 Needs NSH 0.11.1 or later.
 
-The TSX imports are `nsh-background`, `nsh-background/rust` and `nsh-background/memory`.
+The TSX imports are `nsh-background`, `nsh-background/rust` and `nsh-background/memory`. `webBackend` is exported from `nsh-background`.
 
 ## Try the demo
 
-The demo in `examples/demo` queues a one-off task through `rustBackend()` and shows the event when it fires. Open it on the web at https://supernsh.github.io/background/ (the web is an unsupported target, so it reports a restricted scheduler), or download a build of the latest `master`:
+The demo in `examples/demo` queues a one-off task on the default backend and shows the event when it fires. Open it on the web at https://supernsh.github.io/background/ (there `webBackend` runs the task in the page while it is open, and `status` reports `restricted`), or download a build of the latest `master`:
 
 | Platform | Download |
 |---|---|
@@ -99,11 +99,9 @@ After `nsh add nsh-background`, import as below. From a local checkout instead, 
 
 ```tsx
 import { BackgroundFetch, Workmanager } from "nsh-background";
-import { rustBackend } from "nsh-background/rust";
 
-const backend = rustBackend();
-const fetch = new BackgroundFetch({ backend });
-const work = new Workmanager({ backend });
+const fetch = new BackgroundFetch();
+const work = new Workmanager();
 
 await fetch.configure({ minimumFetchIntervalMinutes: 15 }, (taskId) => {
   console.log(`${taskId} fired`);
@@ -114,7 +112,7 @@ const status = await fetch.status();
 await fetch.stop();
 ```
 
-`examples/demo` is a complete app that queues one task through `rustBackend()`. `examples/tsx-app` holds the TSX example and `nsh test` suite, and `examples/rust-app` holds the Rust example and headless test.
+Without a `backend` option, `BackgroundFetch` and `Workmanager` use `rustBackend()` on native targets and `webBackend()` on the web. You can pass `{ backend: webBackend() }` or `{ backend: rustBackend() }` to choose one explicitly. `examples/demo` is a complete app that uses the default backend. `examples/tsx-app` holds the TSX example and `nsh test` suite, and `examples/rust-app` holds the Rust example and headless test.
 
 ## Platforms
 
@@ -124,22 +122,23 @@ await fetch.stop();
 | Android | in-process tokio timers, 15-minute fetch floor | Builds in CI |
 | Windows | in-process tokio timers, no floor | Builds and tests in CI |
 | Linux | in-process tokio timers, no floor | Builds and tests in CI |
-| Web | none: `configure`, `start` and `scheduleTask` reject with `ERR_BACKGROUND_NOT_AVAILABLE` | Builds in CI; the demo reports a restricted scheduler |
+| Web | TSX only: timers in the page while it is open, `localStorage` state, Web Locks across tabs | CI runs the TSX tests and the demo in headless Chrome; Rust on wasm32 remains unsupported |
 
 Limits:
 
 - **The engine lives with the process.** Work stops when the app terminates. BGTaskScheduler, WorkManager and Windows `BackgroundTaskBuilder` are pending per-platform integration; until then nothing survives the process.
 - **The OS owns timing on a device.** The apple and android floors are 15 minutes for the fetch interval; a shorter configured fetch interval is lifted to the floor. Periodic work keeps its registered frequency, because the in-process engine does not apply the floor to it yet. Desktop has no floor. OS schedulers may still delay or skip work.
-- **Web is unsupported.** `status` answers `restricted`; `configure` and work registration reject with `ERR_BACKGROUND_NOT_AVAILABLE`; `start` and `scheduleTask` answer `ERR_BACKGROUND_NOT_CONFIGURED` because configure never succeeds; `stop` answers `false`, and the query calls answer plainly. The web has no background scheduler a library can use.
-- **Constraints and backoff are recorded, not enforced.** `Constraints`, `backoffPolicy`, `flexIntervalMs` and the Android- and iOS-only config fields are kept on the request while the in-process engine ignores them. `docs/parity.md` marks each row.
+- **Web (TSX) runs only while the page is open.** `webBackend()` schedules against absolute deadlines with `setTimeout` and stores jobs and work records in `localStorage` under the page's origin. A closed, reloaded or suspended tab runs nothing; saved work that came due in the meantime runs on the next tick after the page is open and a handler is configured. A run cut off by a reload runs again once its timeout has passed. Browsers throttle and freeze hidden tabs, and periodic work catches up once when the page becomes visible again rather than once per missed period. `status` answers `restricted`, `startForeground` rejects with `ERR_BACKGROUND_NOT_AVAILABLE`, `launchedInBackground` is `false`, and `stopOnTerminate`, `startOnBoot`, headless, constraints, flex intervals and task types have no effect. Every job is persisted, and `removePersistent` clears the store. Tabs take a Web Lock (`nsh-background:tick`) around each tick so a due job fires once; without Web Locks each open tab schedules on its own. There is no service worker, Periodic Background Sync, Background Sync or push.
+- **Rust on wasm32 is unsupported.** The Rust crate still selects `UnsupportedBackend` there: `status` answers `restricted`, `configure` and work registration reject with `ERR_BACKGROUND_NOT_AVAILABLE`, `start` and `scheduleTask` answer `ERR_BACKGROUND_NOT_CONFIGURED`, `stop` answers `false`, and the query calls answer plainly. Use the TSX API on the web.
+- **The web ignores constraints.** `Constraints`, flex intervals, task types and the Android- and iOS-only config fields have no effect there. Retries back off according to `backoffPolicy` and `backoffPolicyDelayMs`. `docs/parity.md` marks each row.
 
 ## Layout
 
 - `src/`: the Rust crate and native module — API in `lib.rs`, `backend.rs`, `scheduler.rs`, `work.rs`, `local.rs`, `fake.rs`, `native.rs`, and platform bridges under `src/platform/`.
-- `tsx/`: the TypeScript API (`index.ts`, `fetch.ts`, `workmanager.ts`, `options.ts`, `errors.ts`, `backend.ts`, `rust.ts`, `memory.ts`).
+- `tsx/`: the TypeScript API (`index.ts`, `fetch.ts`, `workmanager.ts`, `options.ts`, `errors.ts`, `backend.ts`, `rust.ts`, `memory.ts`, `web.ts`, `default.ts`).
 - `tests/`: Rust integration tests (`fetch.rs`, `work.rs`, `errors.rs`, `android.rs`, `windows.rs`).
-- `examples/demo/`: NSH demo app packaged for all nine targets.
-- `examples/tsx-app/`: TSX example and `nsh test` suite.
+- `examples/demo/`: NSH demo app packaged for all nine targets, with a browser test in `examples/demo/tests/`.
+- `examples/tsx-app/`: TSX example and `nsh test` suite, including `tests/web.test.ts` for `webBackend`.
 - `examples/rust-app/`: Rust example and `nsh_testing::Headless` test.
 - `docs/`: `brief.md`, `goals.md`, `decisions.md`, `parity.md`.
 
@@ -151,11 +150,12 @@ CI runs on every push to `master` and on pull requests:
 - **Rust** on Linux, macOS and Windows: Clippy with `-D warnings` over all targets and the test suite for `nsh-background` and `examples/rust-app`. The macOS job also runs Clippy for iOS and the iOS simulator, with `--all-targets`.
 - **Package**: `scripts/publish-crates.sh verify` and `scripts/check-nsh-add.sh`, which installs the packaged `.crate` into a fresh TSX app with `nsh add --path` and checks all three exports.
 - **Cross-check** for Android, wasm and Windows: Clippy for each target, with `--all-targets` on the Android and Windows entries so `tests/android.rs` and `tests/windows.rs` compile there.
-- **TypeScript**: `nsh check`, `nsh build` with no warnings, and `nsh test` in `examples/tsx-app`, plus `nsh check` in `examples/demo`.
+- **TypeScript**: `nsh check`, `nsh build` with no warnings, and `nsh test` in `examples/tsx-app` (`web.test.ts` drives `webBackend` with fake browser storage, timers, locks and visibility), plus `nsh check` in `examples/demo`.
+- **Browser**: `nsh test --target web tests/web.test.tsx` in `examples/demo` runs the demo in headless Chrome through NSH's web runtime.
 - **Demo**, on `master` only (or manual dispatch with `demo: true`): NSH 0.11.1 is installed with its official installer, `examples/demo` is packaged for macOS, Linux and Windows (x86_64 and arm64), the iOS simulator, Android and web, and the `latest` release is replaced with those nine builds. The Apple builds are added once GitHub has a free Mac; until then the release keeps the previous ones.
 - **Pages**, on `master` only: the demo's web build is deployed to GitHub Pages at https://supernsh.github.io/background/.
 
-CI does **not** run a native OS scheduler, because none is integrated. The platform tests are compile-only on Android and iOS; the Windows test runs on `windows-latest`. No real device, emulator or simulator runs the library.
+CI does **not** run a native OS scheduler, because none is integrated. The platform tests are compile-only on Android and iOS; the Windows test runs on `windows-latest`. No real device, emulator or simulator runs the library; the web job uses headless Chrome and does not install or test service workers.
 
 ## Development
 

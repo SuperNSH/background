@@ -14,7 +14,8 @@
     "iOS",
     "Android",
     "Windows",
-    "Linux"
+    "Linux",
+    "Web"
   ],
   "features": [
     {
@@ -36,6 +37,10 @@
     {
       "title": "Test backends",
       "body": "memoryBackend in TSX and FakeBackend in Rust fire events by hand."
+    },
+    {
+      "title": "Web (TSX only)",
+      "body": "In the browser, timers run in the page while it is open, jobs persist in localStorage and tabs share a Web Lock."
     }
   ],
   "examples": [

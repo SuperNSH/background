@@ -15,14 +15,14 @@ cd "$app"
 echo '{ "name": "consumer", "id": "dev.supernsh.consumer", "entry": "App.tsx" }' > nsh.json
 cat > App.tsx <<'TSX'
 import { mount, Text } from "nsh";
-import { BackgroundFetch, Workmanager } from "nsh-background";
+import { BackgroundFetch, webBackend, Workmanager } from "nsh-background";
 import { memoryBackend } from "nsh-background/memory";
 import { rustBackend } from "nsh-background/rust";
 
 const backend = memoryBackend();
 const fetch = new BackgroundFetch({ backend });
 const work = new Workmanager({ backend });
-const label = `${typeof fetch.configure}:${typeof work.registerOneOffTask}:${typeof rustBackend}`;
+const label = `${typeof fetch.configure}:${typeof work.registerOneOffTask}:${typeof rustBackend}:${typeof webBackend}`;
 
 mount(() => <Text>{label}</Text>);
 TSX

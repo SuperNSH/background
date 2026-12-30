@@ -5,16 +5,14 @@ summary: A screen that schedules a one-off task and shows when it fires.
 
 ## Complete screen
 
-Keep the app open. The task fires about two seconds after you press the button.
+Keep the app open. The task fires about two seconds after you press the button, on native targets and on the web, where `webBackend()` runs it in the page.
 
 ```tsx
 import { mount, signal, Text, View } from "nsh";
 import { asBackgroundError, BackgroundFetch, Workmanager } from "nsh-background";
-import { rustBackend } from "nsh-background/rust";
 
-const backend = rustBackend();
-const background = new BackgroundFetch({ backend });
-const work = new Workmanager({ backend });
+const background = new BackgroundFetch();
+const work = new Workmanager();
 const status = signal("Idle");
 
 async function schedule(): Promise<void> {
