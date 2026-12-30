@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.1] - 2026-12-30
+
+- Require NSH 0.12.0.
+
 ## [0.6.0] - 2026-12-28
 
 - **Breaking:** `WorkRequest`, `OneOffOptions` and `PeriodicOptions` have two new fields. A custom TSX `BackgroundBackend` must implement the new methods, and a custom Rust `Backend` that overrides `execute` takes the timeout handler as a second argument.
