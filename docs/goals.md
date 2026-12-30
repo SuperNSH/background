@@ -18,9 +18,10 @@ One in-process engine owns the scheduling behind the `Backend` trait:
 
 - `LocalBackend` runs tasks on timers the process owns, with the platform's fetch floor (`min_fetch_interval`) in `Limits`. Desktop and in-process targets are this shape.
 - `FakeBackend` scripts backend answers for the tests.
-- `UnsupportedBackend` answers the unsupported table below; on `wasm32` targets it is the backend.
+- `UnsupportedBackend` answers the unsupported table below; on `wasm32` targets it is the backend for Rust callers.
+- TSX apps on the web use `webBackend()` in `tsx/web.ts`: timers run while the page is open, jobs persist in `localStorage` and a Web Lock keeps tabs from claiming the same tick (decision 7 in [decisions.md](decisions.md)).
 
-The web is an unsupported target. It answers the same table instead of pretending:
+The Rust crate on wasm32 is an unsupported target. `UnsupportedBackend` answers this table instead of pretending (TSX apps on the web use `webBackend()`):
 
 | Operation | Answer |
 |---|---|

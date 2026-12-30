@@ -8,13 +8,13 @@ import type {
   WorkInfo,
   WorkRequest,
 } from "./options";
-import { rustBackend } from "./rust";
+import { defaultBackend } from "./default";
 
 export class Workmanager {
   private readonly backend: BackgroundBackend;
 
   constructor(options: { backend?: BackgroundBackend } = {}) {
-    this.backend = options.backend ?? rustBackend();
+    this.backend = options.backend ?? defaultBackend();
   }
 
   async execute(

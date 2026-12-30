@@ -69,9 +69,9 @@ Same plugin, JS wrapper over the native module (`index.js`, `src/NativeBackgroun
 | `WorkState` (scheduled, running, succeeded, failed, cancelled) | Mirrored, same variants. |
 | `Constraints` | Mirrored: `networkType`, `requiresBatteryNotLow`, `requiresCharging`, `requiresDeviceIdle`, `requiresStorageNotLow`. Gating is accepted and recorded, no effect yet — the engine runs a task when it comes due, constraint checks arrive with the OS schedulers. `contentUriTriggers` is not carried (row below). |
 | `ContentUriTrigger` | Not carried. Android content-URI observation; meaningless without the OS scheduler. |
-| `ExistingWorkPolicy` (append, keep, replace, update) | Mirrored. `Append` behaves as `Replace` for now — an in-process engine has no work chain to append to (see Deviations). |
+| `ExistingWorkPolicy` (append, keep, replace, update) | Mirrored. `keep` keeps a live request, `replace` starts the new request on its own delay, `update` swaps the spec under the same due time, and `append` queues the new request to run after the current one finishes. `tsx/web.ts` follows the same rules. |
 | `ExistingPeriodicWorkPolicy` (keep, replace, update) | Mirrored; periodic registration takes the same policy set. |
-| `BackoffPolicy` (exponential, linear) | Mirrored; accepted and recorded, no effect yet. |
+| `BackoffPolicy` (exponential, linear) | Mirrored; a `retry` result backs off from `backoffPolicyDelayMs` (30 s default, 10 s floor, 5 h cap), linearly or by powers of two. `tsx/web.ts` uses the same formula. |
 | `NetworkType` (connected, metered, notRequired, notRoaming, unmetered, temporarilyUnmetered) | Mapped onto the one `NetworkType` enum; the exact mapping is in Deviations. |
 | `OutOfQuotaPolicy` | Not carried. Quota fallback for Android expedited jobs, and `expedited` is not carried either. |
 | `ForegroundServiceConfig` (+ `ForegroundServiceType`) | Not carried. Promotes an Android worker to a foreground service with a notification; Android integration is pending. |
@@ -94,8 +94,9 @@ Every failure is one of these kinds. Codes and messages are stable.
 - One `NetworkType` enum, background_fetch's five values. workmanager's names map onto it: `connected` -> `Any`, `notRequired` -> `None`, `notRoaming` -> `NotRoaming`, `unmetered` -> `Unmetered`, `temporarilyUnmetered` -> `Unmetered`, `metered` -> `Cellular`.
 - The TypeScript classes are instances, not statics. Both fetch references expose statics; workmanager's Dart class is already an instance.
 - `stop` returns `bool` — RN's shape, not Dart's `int`.
-- `ExistingWorkPolicy::Append` behaves as `Replace` while the engine is in-process.
-- Periodic work frequency is not clamped to the per-target floor yet; only the fetch interval is.
+- `ExistingWorkPolicy::Append` queues the new request behind the live one; the next request's delay counts from when the previous one succeeded.
+- Periodic work frequency is not clamped to the per-target floor yet; only the fetch interval is. On the web the shortest period is 1 second.
+- On the web (`webBackend`), `status` is always `restricted`, `startForeground` rejects with `ERR_BACKGROUND_NOT_AVAILABLE`, `launchedInBackground` is `false`, every job is stored in `localStorage`, and constraints, flex intervals, task types and the lifecycle flags are ignored.
 
 ## Verification
 
@@ -103,7 +104,8 @@ What can be verified where. CI compiles every platform file. The macOS `rust` jo
 
 - `apple.rs` — compiled for both iOS targets; on macOS the `rust` job compiles and runs its unit test.
 - `windows.rs` — compiled by the `x86_64-pc-windows-gnu` cross-check and the `windows-latest` rust job.
-- `wasm32-unknown-unknown` — cross-clippied; its cfg selects `UnsupportedBackend`.
+- `wasm32-unknown-unknown` — cross-clippied; its cfg selects `UnsupportedBackend` for Rust callers.
+- `tsx/web.ts` — `examples/tsx-app/tests/web.test.ts` runs in `nsh test` with fake storage, timers, Web Locks and visibility callbacks; `examples/demo/tests/web.test.tsx` runs in `nsh test --target web` in the `web` CI job (headless Chrome).
 - `linux.rs` — compiled and tested natively by the ubuntu-latest `rust` job.
 - `android.rs` — compiled by the `aarch64-linux-android` cross-check.
 - `tests/windows.rs` — run by the `windows-latest` rust job, and compiled by the Windows cross-check.
@@ -114,5 +116,5 @@ What can be verified where. CI compiles every platform file. The macOS `rust` jo
 
 - Native-to-TSX event delivery is by pull. NSH's `Callback` (`nsh-core/src/element/callback.rs`) is `Rc`-based and posts only from the engine thread, so it cannot be captured by the crate's `Send + Sync` handler; instead `configure` queues every event in the crate (`Events` in `native.rs`) and the TS backend (`tsx/rust.ts`) awaits `nextEvent` in a loop. A `stop` with no task id clears the queue and resolves the waiting read `null`, which ends the loop; the next `configure` or `start` begins a new one. Rust tests: `events_come_out_in_the_order_the_handler_got_them`, `a_read_waits_for_an_event_that_comes_later`, `a_stop_ends_the_waiting_read_and_clears_the_queue`, `the_configured_handler_queues_what_the_backend_fires`; TS: `examples/tsx-app/tests/rust.test.ts`. No test fires a real timer through the crate from TSX.
 - OS-level scheduling — BGTaskScheduler, WorkManager, Windows `BackgroundTaskBuilder` — is pending per-platform integration. While the process lives, the in-process engine is the behavior.
-- Web is an unsupported target: `configure` and work registration fail with `ERR_BACKGROUND_NOT_AVAILABLE`; `start` and `scheduleTask` answer `ERR_BACKGROUND_NOT_CONFIGURED` because configure never succeeds; `status` answers Restricted, `stop` answers `false`, and the query calls answer plainly.
-- The in-process engine never emits `timed_out: true`; the TSX `onTimeout` handler is reachable only through a backend that produces that event (the memory backend in the tests). It is registered but unused on native.
+- Web is TSX-only and runs only while the page is open. `webBackend()` keeps jobs in `localStorage`, uses `setTimeout` against absolute deadlines, catches up on `visibilitychange`/`pageshow`, runs an interrupted run again 30 seconds after its timeout would have expired, and takes a Web Lock (`nsh-background:tick`) around a tick so one tab claims each due job; the event goes to the handler in the claiming tab. Without Web Locks each open tab schedules on its own. Hidden tabs are throttled or frozen by the browser, all jobs are persisted regardless of `stopOnTerminate`, and `removePersistent` clears the origin's store. Periodic Background Sync, Background Sync, a service worker and push are not implemented, so nothing runs while the page is closed. Rust on wasm32 still uses `UnsupportedBackend`: `configure` and work registration fail with `ERR_BACKGROUND_NOT_AVAILABLE`, `start` and `scheduleTask` answer `ERR_BACKGROUND_NOT_CONFIGURED`, `status` answers Restricted, `stop` answers `false`, and the query calls answer plainly.
+- A run that is never finished times out (10 minutes, 9 on Android, or `runTimeoutMs` on the web), counts as failed, and sends a `timedOut: true` event to the registered timeout handler; `finish` after that is a no-op.

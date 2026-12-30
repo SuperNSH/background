@@ -17,7 +17,7 @@ import {
   type TaskEvent,
   type TaskResult,
 } from "./options";
-import { rustBackend } from "./rust";
+import { defaultBackend } from "./default";
 
 export class BackgroundFetch {
   static readonly STATUS_RESTRICTED = STATUS_RESTRICTED;
@@ -36,7 +36,7 @@ export class BackgroundFetch {
   private onTimeout: ((taskId: string, event: TaskEvent) => void) | null = null;
 
   constructor(options: { backend?: BackgroundBackend } = {}) {
-    this.backend = options.backend ?? rustBackend();
+    this.backend = options.backend ?? defaultBackend();
   }
 
   configure(

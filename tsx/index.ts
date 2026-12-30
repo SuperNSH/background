@@ -36,3 +36,4 @@ export {
   type WorkState,
 } from "./options";
 export { rustBackend } from "./rust";
+export { webBackend, type WebBackendOptions, type WebLocks, type WebStorage } from "./web";

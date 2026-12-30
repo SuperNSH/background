@@ -22,13 +22,15 @@ summary: Public exports of the nsh-background crate and TSX package.
 
 | Import | Exports |
 |---|---|
-| `nsh-background` | `BackgroundFetch`, `Workmanager`, `BackgroundBackend`, `rustBackend` |
+| `nsh-background` | `BackgroundFetch`, `Workmanager`, `BackgroundBackend`, `rustBackend`, `webBackend`, `WebBackendOptions`, `WebStorage`, `WebLocks` |
 | `nsh-background` | `memoryBackend`, `MemoryBackend`, `MemoryBackendConfig` |
 | `nsh-background` | `BackgroundError`, `BackgroundErrorCode`, `asBackgroundError` |
 | `nsh-background` | `FETCH_TASK_ID`, `NETWORK_TYPE_*` and `STATUS_*` constants |
 | `nsh-background` | `FetchConfig`, `TaskConfig`, `TaskEvent`, `OneOffOptions`, `PeriodicOptions`, `Constraints`, `Input`, `InputValue`, `NetworkType`, `TaskType`, `Status`, `WorkInfo`, `WorkState`, `WorkRequest`, `CancelBy`, `BackoffPolicy`, `ExistingWorkPolicy`, `ExistingPeriodicWorkPolicy` |
 | `nsh-background/rust` | `rustBackend` |
 | `nsh-background/memory` | `memoryBackend` and its types |
+
+`BackgroundFetch` and `Workmanager` use `rustBackend()` when no backend is given, except on the web where they use `webBackend()`. `webBackend()` with no options shares one scheduler per page; pass options (`storage`, `now`, `setTimeout`, `clearTimeout`, `locks`, `listen`, `runTimeoutMs`) for an isolated one.
 
 ## Error codes
 

@@ -1,10 +1,8 @@
 import { mount, signal, Text, View } from "nsh";
 import { asBackgroundError, BackgroundFetch, Workmanager } from "nsh-background";
-import { rustBackend } from "nsh-background/rust";
 
-const backend = rustBackend();
-const fetch = new BackgroundFetch({ backend });
-const work = new Workmanager({ backend });
+const fetch = new BackgroundFetch();
+const work = new Workmanager();
 
 const status = signal("checking");
 
@@ -48,7 +46,7 @@ function App() {
     <View class="flex-1 gap-3 p-4">
       <Text testID="title" class="text-foreground">nsh-background</Text>
       <Text class="text-foreground">
-        Schedules one task two seconds out on the real backend. The periodic fetch floors to the platform minimum.
+        Schedules one task two seconds out on the real backend. On the web it runs in the page, while the page is open.
       </Text>
       <Text testID="status" class="text-foreground">{status()}</Text>
       <Text testID="queue" role="button" onPress={queueWork} class="rounded-(--radius) bg-muted px-3 py-2">
