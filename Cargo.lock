@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-background"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "block2",
  "jni",
