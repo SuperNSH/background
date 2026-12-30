@@ -22,7 +22,7 @@ In the app's directory:
 nsh add nsh-background
 ```
 
-Needs NSH 0.11.1 or later.
+Needs NSH 0.12.0 or later.
 
 The TSX imports are `nsh-background`, `nsh-background/rust` and `nsh-background/memory`. `webBackend` is exported from `nsh-background`.
 
@@ -152,7 +152,7 @@ CI runs on every push to `master` and on pull requests:
 - **Cross-check** for Android, wasm and Windows: Clippy for each target, with `--all-targets` on the Android and Windows entries so `tests/android.rs` and `tests/windows.rs` compile there.
 - **TypeScript**: `nsh check`, `nsh build` with no warnings, and `nsh test` in `examples/tsx-app` (`web.test.ts` drives `webBackend` with fake browser storage, timers, locks and visibility), plus `nsh check` in `examples/demo`.
 - **Browser**: `nsh test --target web tests/web.test.tsx` in `examples/demo` runs the demo in headless Chrome through NSH's web runtime.
-- **Demo**, on `master` only (or manual dispatch with `demo: true`): NSH 0.11.1 is installed with its official installer, `examples/demo` is packaged for macOS, Linux and Windows (x86_64 and arm64), the iOS simulator, Android and web, and the `latest` release is replaced with those nine builds. The Apple builds are added once GitHub has a free Mac; until then the release keeps the previous ones.
+- **Demo**, on `master` only (or manual dispatch with `demo: true`): NSH 0.12.0 is installed with its official installer, `examples/demo` is packaged for macOS, Linux and Windows (x86_64 and arm64), the iOS simulator, Android and web, and the `latest` release is replaced with those nine builds. The Apple builds are added once GitHub has a free Mac; until then the release keeps the previous ones.
 - **Pages**, on `master` only: the demo's web build is deployed to GitHub Pages at https://supernsh.github.io/background/.
 
 CI does **not** run a native OS scheduler, because none is integrated. The platform tests are compile-only on Android and iOS; the Windows test runs on `windows-latest`. No real device, emulator or simulator runs the library; the web job uses headless Chrome and does not install or test service workers.

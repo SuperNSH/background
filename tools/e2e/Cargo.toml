@@ -8,6 +8,6 @@ publish = false
 
 [dependencies]
 log = "0.4.32"
-nsh-base = "0.11.1"
+nsh-base = "0.12.0"
 nsh-background = { path = "../.." }
-nsh-core = "0.11.1"
+nsh-core = "0.12.0"
